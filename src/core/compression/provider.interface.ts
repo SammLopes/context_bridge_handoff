@@ -1,0 +1,29 @@
+import type { z } from 'zod';
+import type { HandoffSession } from '../../types/session.js';
+
+export interface CompressionInput {
+  rawTranscript: string;
+  workspacePath: string;
+  sourceAgent: string;
+  targetAgent: string;
+  systemPrompt: string;
+}
+
+export interface MergeInput extends CompressionInput {
+  previousSession: HandoffSession;
+}
+
+export interface LLMProvider {
+  readonly providerName: string;
+  readonly defaultModel: string;
+
+  /**
+   * Executa a extração semântica inicial transformando transcrições de logs em um HandoffSession tipado.
+   */
+  compress(input: CompressionInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession>;
+
+  /**
+   * Executa a evolução incremental (merge) do grafo anterior incorporando os novos logs da sessão recente.
+   */
+  merge(input: MergeInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession>;
+}

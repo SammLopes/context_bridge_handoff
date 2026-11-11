@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.handoff/
+.handoff_context.md
+.env
+.env.local
+*.log
+.DS_Store

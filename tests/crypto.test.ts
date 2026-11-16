@@ -28,7 +28,10 @@ describe('CryptoService (Lacuna 4)', () => {
     const encrypted = cryptoService.encrypt(secret);
 
     const parts = encrypted.split(':');
-    parts[2] = parts[2].substring(0, parts[2].length - 2) + 'aa';
+    // Inverte o primeiro caractere do authTag de forma determinística
+    const firstChar = parts[1][0];
+    const corruptedChar = firstChar === 'a' ? 'b' : 'a';
+    parts[1] = corruptedChar + parts[1].substring(1);
     const tampered = parts.join(':');
 
     expect(() => cryptoService.decrypt(tampered)).toThrow();

@@ -15,3 +15,6 @@ export * from './core/storage/session.store.js';
 export * from './security/credentials.provider.js';
 export * from './adapters/index.js';
 export * from './core/execution/supervisor.js';
+export * from './cli/ui.js';
+export * from './cli/index.js';
+export * from './mcp/server.js';

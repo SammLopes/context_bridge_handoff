@@ -1,6 +1,8 @@
 // Exportação Pública do Core SDK - Context Handoff Bridge (GCH)
 export * from './types/index.js';
 export * from './core/hydration/budget.js';
+export * from './core/hydration/hydration.engine.js';
+export * from './core/engine.js';
 export * from './security/crypto.js';
 export * from './core/git.js';
 export * from './core/compression/provider.interface.js';

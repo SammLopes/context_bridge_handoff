@@ -16,7 +16,7 @@ export class GeminiProvider implements LLMProvider {
     this.client = new GoogleGenerativeAI(apiKey);
   }
 
-  public async compress(input: CompressionInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const generativeModel = this.client.getGenerativeModel({
       model: this.defaultModel,
       generationConfig: {
@@ -40,7 +40,7 @@ Gere o objeto JSON com o Grafo de Conhecimento Semântico Transitivo estritament
     return schema.parse(parsed);
   }
 
-  public async merge(input: MergeInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const generativeModel = this.client.getGenerativeModel({
       model: this.defaultModel,
       generationConfig: {

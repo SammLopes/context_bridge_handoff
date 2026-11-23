@@ -20,10 +20,10 @@ export interface LLMProvider {
   /**
    * Executa a extração semântica inicial transformando transcrições de logs em um HandoffSession tipado.
    */
-  compress(input: CompressionInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession>;
+  compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession>;
 
   /**
    * Executa a evolução incremental (merge) do grafo anterior incorporando os novos logs da sessão recente.
    */
-  merge(input: MergeInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession>;
+  merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession>;
 }

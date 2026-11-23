@@ -12,7 +12,7 @@ export class OllamaProvider implements LLMProvider {
     this.defaultModel = model;
   }
 
-  public async compress(input: CompressionInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -50,7 +50,7 @@ Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato 
     return schema.parse(parsed);
   }
 
-  public async merge(input: MergeInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}

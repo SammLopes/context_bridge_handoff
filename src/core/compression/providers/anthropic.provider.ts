@@ -16,7 +16,7 @@ export class AnthropicProvider implements LLMProvider {
     this.client = new Anthropic({ apiKey });
   }
 
-  public async compress(input: CompressionInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -43,7 +43,7 @@ Você deve responder exclusivamente com um bloco JSON válido representando o Ha
     return schema.parse(parsed);
   }
 
-  public async merge(input: MergeInput, schema: z.ZodSchema<HandoffSession>): Promise<HandoffSession> {
+  public async merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}

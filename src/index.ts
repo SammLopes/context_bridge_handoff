@@ -5,4 +5,5 @@ export * from './security/crypto.js';
 export * from './core/git.js';
 export * from './core/compression/provider.interface.js';
 export * from './core/compression/provider.factory.js';
+export * from './core/compression/providers/index.js';
 export * from './core/execution/supervisor.js';

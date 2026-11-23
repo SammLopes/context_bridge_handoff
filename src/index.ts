@@ -11,4 +11,5 @@ export * from './core/compression/merge.engine.js';
 export * from './core/compression/compression.engine.js';
 export * from './core/storage/session.store.js';
 export * from './security/credentials.provider.js';
+export * from './adapters/index.js';
 export * from './core/execution/supervisor.js';

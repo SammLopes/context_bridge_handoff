@@ -9,6 +9,11 @@ export interface SupervisionOptions {
   session: HandoffSession;
   contextFileName?: string;
   onSessionExit?: (code: number | null, signal: NodeJS.Signals | null) => Promise<void> | void;
+  /**
+   * Define se o supervisor deve encerrar o processo pai via process.exit() ao receber SIGINT/SIGTERM.
+   * Padrão: true (pode ser desabilitado em testes unitários).
+   */
+  exitOnSignal?: boolean;
 }
 
 export class ProcessSupervisor {
@@ -21,25 +26,26 @@ export class ProcessSupervisor {
       childProcess,
       workspacePath,
       contextFileName = '.handoff_context.md',
-      onSessionExit
+      onSessionExit,
+      exitOnSignal = true,
     } = options;
 
     const contextFilePath = path.join(workspacePath, contextFileName);
 
-    // Registra gancho global caso o processo pai do GCH seja interrompido (Ctrl+C)
-    const cleanupSignal = () => {
-      this.cleanupContextFile(contextFilePath);
-      process.exit(130);
-    };
-
-    process.once('SIGINT', cleanupSignal);
-    process.once('SIGTERM', cleanupSignal);
-
     return new Promise((resolve) => {
+      let finalized = false;
+
+      const detachSignalHandlers = () => {
+        process.removeListener('SIGINT', onSigInt);
+        process.removeListener('SIGTERM', onSigTerm);
+      };
+
       const finalize = async (code: number | null, signal: NodeJS.Signals | null) => {
+        if (finalized) return;
+        finalized = true;
+
         // 1. Remove listeners do pai
-        process.removeListener('SIGINT', cleanupSignal);
-        process.removeListener('SIGTERM', cleanupSignal);
+        detachSignalHandlers();
 
         // 2. Limpeza atômica do artefato transitório
         this.cleanupContextFile(contextFilePath);
@@ -56,12 +62,44 @@ export class ProcessSupervisor {
         resolve(code ?? (signal ? 1 : 0));
       };
 
+      const handleParentSignal = (sig: NodeJS.Signals, exitCode: number) => {
+        detachSignalHandlers();
+
+        // Encaminha término ao processo filho antes da limpeza
+        try {
+          if (!childProcess.killed && childProcess.exitCode === null) {
+            childProcess.kill('SIGTERM');
+          }
+        } catch {
+          // Processo filho já finalizado
+        }
+
+        this.cleanupContextFile(contextFilePath);
+
+        if (exitOnSignal) {
+          finalized = true;
+          process.exit(exitCode);
+        } else {
+          void finalize(null, sig);
+        }
+      };
+
+      const onSigInt = () => handleParentSignal('SIGINT', 130);
+      const onSigTerm = () => handleParentSignal('SIGTERM', 143);
+
+      process.once('SIGINT', onSigInt);
+      process.once('SIGTERM', onSigTerm);
+
       childProcess.once('exit', (code, signal) => {
-        finalize(code, signal);
+        void finalize(code, signal);
+      });
+
+      childProcess.once('close', (code, signal) => {
+        void finalize(code, signal);
       });
 
       childProcess.once('error', () => {
-        finalize(1, null);
+        void finalize(1, null);
       });
     });
   }

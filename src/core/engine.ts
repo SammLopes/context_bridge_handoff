@@ -1,9 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { HandoffSession } from '../types/session.js';
-import type { UserNode } from '../types/nodes.js';
+import type { AnyGraphNode, UserNode } from '../types/nodes.js';
 import { AdapterFactory } from '../adapters/adapter.factory.js';
 import { GitService, type BranchValidationResult } from './git.js';
-import { SemanticCompressionEngine } from './compression/compression.engine.js';
+import {
+  SemanticCompressionEngine,
+  type CompressionExecutionMeta,
+} from './compression/compression.engine.js';
 import { SessionStore } from './storage/session.store.js';
 import { HydrationEngine, type HydrationResult } from './hydration/hydration.engine.js';
 import { ProcessSupervisor } from './execution/supervisor.js';
@@ -17,10 +20,20 @@ export interface HandoffOptions {
   onChildExit?: (code: number | null, signal: NodeJS.Signals | null) => Promise<void> | void;
 }
 
+export interface PreparedHandoff {
+  workspacePath: string;
+  sourceAgent: string;
+  targetAgent: string;
+  session: HandoffSession;
+  branchValidation: BranchValidationResult;
+  compressionMeta: CompressionExecutionMeta | null;
+}
+
 export interface HandoffExecutionResult {
   session: HandoffSession;
   branchValidation: BranchValidationResult;
   hydration: HydrationResult;
+  compressionMeta?: CompressionExecutionMeta | null;
   childProcess?: ChildProcess;
   supervisorPromise?: Promise<number>;
 }
@@ -36,13 +49,12 @@ export class HandoffEngine {
   ) {}
 
   /**
-   * Executa a orquestração completa da esteira de Context Handoff.
+   * Etapa 1: Carrega sessão anterior, valida branch drift, extrai logs e sintetiza/reconcilia o grafo,
+   * sem ainda gravar em disco nem disparar o processo filho (permite alerta/curadoria na TUI).
    */
-  public async executeHandoff(
-    options: HandoffOptions,
-    spawnProcess: boolean = true
-  ): Promise<HandoffExecutionResult> {
-    const { workspacePath, targetAgent, sourceAgent, userPrompt, strictGit = false, onChildExit } = options;
+  public async prepareHandoff(options: HandoffOptions): Promise<PreparedHandoff> {
+    const { workspacePath, targetAgent, sourceAgent, userPrompt } = options;
+    const effectiveStrictGit = options.strictGit ?? process.env.GCH_STRICT_GIT === 'true';
 
     // 1. Carregar sessão anterior
     const previousSession = await this.sessionStore.loadLatest(workspacePath);
@@ -53,7 +65,7 @@ export class HandoffEngine {
       previousSession || undefined
     );
 
-    if (strictGit && !branchValidation.isConsistent) {
+    if (effectiveStrictGit && !branchValidation.isConsistent) {
       throw new Error(
         `[Strict Git] Handoff bloqueado por divergência de branch: ${branchValidation.warningMessage}`
       );
@@ -103,49 +115,140 @@ export class HandoffEngine {
         created_at: now,
         updated_at: now,
       };
-      currentSession.nodes.unshift(userNode as any);
+      currentSession = {
+        ...currentSession,
+        nodes: [userNode, ...currentSession.nodes],
+      };
     }
 
-    // 7. Persistir sessão consolidada
-    await this.sessionStore.saveLatest(workspacePath, currentSession);
+    return {
+      workspacePath,
+      sourceAgent: resolvedSourceAdapter.agentName,
+      targetAgent: resolvedTargetAdapter.agentName,
+      session: currentSession,
+      branchValidation,
+      compressionMeta: this.compressionEngine.getLastExecutionMeta(),
+    };
+  }
 
-    // 8. Hidratação do arquivo .handoff_context.md no workspace
-    const hydration = await this.hydrationEngine.hydrate(workspacePath, currentSession);
+  /**
+   * Etapa 2: Aplica curadoria opcional de nós (preservando Tier 1), isola artefatos no Git,
+   * persiste `latest.json`, hidrata `.handoff_context.md` e executa `adapter.inject()`.
+   */
+  public async commitAndHydrate(
+    prepared: PreparedHandoff,
+    curatedNodes?: AnyGraphNode[]
+  ): Promise<{ session: HandoffSession; hydration: HydrationResult }> {
+    let finalSession = prepared.session;
 
-    // 9. Inicialização e supervisão do processo filho (se solicitado)
+    if (curatedNodes) {
+      const keptIds = new Set(curatedNodes.map((n) => n.id));
+      // Garante preservação incondicional de Tier 1 (UserNode e DecisionNode ativos)
+      const finalNodes = prepared.session.nodes.filter(
+        (n) =>
+          n.type === 'UserNode' ||
+          (n.type === 'DecisionNode' && n.status === 'active') ||
+          keptIds.has(n.id)
+      );
+      const validIds = new Set(finalNodes.map((n) => n.id));
+      const finalEdges = prepared.session.edges.filter(
+        (e) => validIds.has(e.source) && validIds.has(e.target)
+      );
+
+      finalSession = {
+        ...prepared.session,
+        nodes: finalNodes,
+        edges: finalEdges,
+      };
+    }
+
+    // Evita poluição no git status inserindo artefatos do GCH em .git/info/exclude
+    await this.gitService.excludeArtifact(prepared.workspacePath, [
+      '.handoff_context.md',
+      '.handoff/',
+    ]);
+
+    // Persistir sessão consolidada (escrita atômica)
+    await this.sessionStore.saveLatest(prepared.workspacePath, finalSession);
+
+    // Hidratação do arquivo .handoff_context.md no workspace
+    const hydration = await this.hydrationEngine.hydrate(prepared.workspacePath, finalSession);
+
+    // Notificar adaptador alvo para validação/preparação de injeção
+    const targetAdapter = this.adapterFactory.getAdapter(prepared.targetAgent);
+    await targetAdapter.inject(prepared.workspacePath, hydration.contextFilePath);
+
+    return { session: finalSession, hydration };
+  }
+
+  /**
+   * Etapa 3: Inicializa o processo filho do agente alvo e inicia supervisão de ciclo de vida.
+   */
+  public launchAgent(
+    prepared: PreparedHandoff,
+    session: HandoffSession,
+    hydration: HydrationResult,
+    options?: {
+      userPrompt?: string;
+      onChildExit?: (code: number | null, signal: NodeJS.Signals | null) => Promise<void> | void;
+    }
+  ): { childProcess: ChildProcess; supervisorPromise: Promise<number> } {
+    const targetAdapter = this.adapterFactory.getAdapter(prepared.targetAgent);
+    const spawnConfig = targetAdapter.getSpawnConfig(
+      prepared.workspacePath,
+      hydration.contextFilePath,
+      options?.userPrompt
+    );
+
+    const childProcess = spawn(spawnConfig.command, spawnConfig.args, {
+      cwd: prepared.workspacePath,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        ...spawnConfig.env,
+        HANDOFF_CONTEXT_FILE: hydration.contextFilePath,
+      },
+    });
+
+    const supervisorPromise = this.supervisor.supervise({
+      childProcess,
+      workspacePath: prepared.workspacePath,
+      session,
+      contextFileName: '.handoff_context.md',
+      onSessionExit: options?.onChildExit,
+    });
+
+    return { childProcess, supervisorPromise };
+  }
+
+  /**
+   * Fachada completa (compatível com chamadas headless e servidor MCP):
+   * executa prepareHandoff -> commitAndHydrate -> (opcional) launchAgent.
+   */
+  public async executeHandoff(
+    options: HandoffOptions,
+    spawnProcess: boolean = true
+  ): Promise<HandoffExecutionResult> {
+    const prepared = await this.prepareHandoff(options);
+    const { session, hydration } = await this.commitAndHydrate(prepared);
+
     let childProcess: ChildProcess | undefined;
     let supervisorPromise: Promise<number> | undefined;
 
     if (spawnProcess) {
-      const spawnConfig = resolvedTargetAdapter.getSpawnConfig(
-        workspacePath,
-        hydration.contextFilePath,
-        userPrompt
-      );
-
-      childProcess = spawn(spawnConfig.command, spawnConfig.args, {
-        cwd: workspacePath,
-        stdio: 'inherit',
-        env: {
-          ...process.env,
-          ...spawnConfig.env,
-          HANDOFF_CONTEXT_FILE: hydration.contextFilePath,
-        },
+      const launched = this.launchAgent(prepared, session, hydration, {
+        userPrompt: options.userPrompt,
+        onChildExit: options.onChildExit,
       });
-
-      supervisorPromise = this.supervisor.supervise({
-        childProcess,
-        workspacePath,
-        session: currentSession,
-        contextFileName: '.handoff_context.md',
-        onSessionExit: onChildExit,
-      });
+      childProcess = launched.childProcess;
+      supervisorPromise = launched.supervisorPromise;
     }
 
     return {
-      session: currentSession,
-      branchValidation,
+      session,
+      branchValidation: prepared.branchValidation,
       hydration,
+      compressionMeta: prepared.compressionMeta,
       childProcess,
       supervisorPromise,
     };
@@ -155,6 +258,22 @@ export class HandoffEngine {
     return this.sessionStore.loadLatest(workspacePath);
   }
 
+  public async validateBranch(workspacePath: string): Promise<BranchValidationResult> {
+    const latest = await this.sessionStore.loadLatest(workspacePath);
+    return this.gitService.validateBranchConsistency(workspacePath, latest || undefined);
+  }
+
+  /**
+   * Remove apenas o artefato efêmero `.handoff_context.md`, preservando `.handoff/sessions/latest.json`.
+   */
+  public async cleanTransient(workspacePath: string): Promise<void> {
+    await this.hydrationEngine.cleanup(workspacePath);
+    await this.sessionStore.clearTransientArtifacts(workspacePath);
+  }
+
+  /**
+   * Remove tanto o snapshot histórico (`latest.json`) quanto o artefato efêmero `.handoff_context.md`.
+   */
   public async clearSession(workspacePath: string): Promise<void> {
     await this.sessionStore.clearSession(workspacePath);
     await this.hydrationEngine.cleanup(workspacePath);

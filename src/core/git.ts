@@ -23,12 +23,26 @@ export class GitService {
     try {
       const branch = this.runGit(workspacePath, 'rev-parse --abbrev-ref HEAD');
       const commitSha = this.runGit(workspacePath, 'rev-parse --short HEAD');
-      const statusPorcelain = this.runGit(workspacePath, 'status --porcelain');
+      // Usa runGitRaw para preservar o espaço inicial da coluna X do formato `XY PATH`
+      const statusPorcelain = this.runGitRaw(workspacePath, 'status --porcelain');
 
       const uncommittedFiles: string[] = [];
-      const lines = statusPorcelain.split('\n').filter((l) => l.trim().length > 0);
+      const lines = statusPorcelain.split(/\r?\n/).filter((l) => l.length >= 4);
       for (const line of lines) {
-        const filePath = line.substring(3).trim();
+        let filePath = line.slice(3).trim();
+        if (!filePath) continue;
+
+        // Trata arquivos renomeados no formato `old/path -> new/path`
+        if (filePath.includes(' -> ')) {
+          const parts = filePath.split(' -> ');
+          filePath = parts[parts.length - 1].trim();
+        }
+
+        // Remove aspas adicionadas pelo Git em caminhos com espaços
+        if (filePath.startsWith('"') && filePath.endsWith('"')) {
+          filePath = filePath.slice(1, -1);
+        }
+
         if (filePath) uncommittedFiles.push(filePath);
       }
 
@@ -36,15 +50,32 @@ export class GitService {
         branch: branch || 'unknown',
         commit_sha: commitSha || 'unknown',
         is_dirty: uncommittedFiles.length > 0,
-        uncommitted_files: uncommittedFiles
+        uncommitted_files: uncommittedFiles,
       };
     } catch {
       return {
         branch: 'non-git',
         commit_sha: 'none',
         is_dirty: false,
-        uncommitted_files: []
+        uncommitted_files: [],
       };
+    }
+  }
+
+  /**
+   * Retorna os últimos commits do repositório em formato compacto (`--oneline`).
+   */
+  public async getRecentCommits(workspacePath: string, limit: number = 5): Promise<string[]> {
+    try {
+      const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+      const output = this.runGit(workspacePath, `log -n ${safeLimit} --oneline`);
+      if (!output) return [];
+      return output
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+    } catch {
+      return [];
     }
   }
 
@@ -64,7 +95,7 @@ export class GitService {
         hasCommitChanged: false,
         currentBranch: currentContext.branch,
         currentCommit: currentContext.commit_sha,
-        isDirty: currentContext.is_dirty
+        isDirty: currentContext.is_dirty,
       };
     }
 
@@ -88,18 +119,21 @@ export class GitService {
       currentCommit: currentContext.commit_sha,
       previousCommit: prevGit.commit_sha,
       warningMessage,
-      isDirty: currentContext.is_dirty
+      isDirty: currentContext.is_dirty,
     };
   }
 
   /**
-   * Insere o arquivo transitório (.handoff_context.md) no .git/info/exclude
-   * para evitar poluição no git status e commits acidentais.
+   * Insere artefatos transitórios do GCH (ex: .handoff_context.md, .handoff/) no .git/info/exclude
+   * sem duplicação, evitando poluição no git status e commits acidentais.
    */
-  public async excludeArtifact(workspacePath: string, artifactName = '.handoff_context.md'): Promise<void> {
+  public async excludeArtifact(
+    workspacePath: string,
+    artifacts: string | string[] = ['.handoff_context.md', '.handoff/']
+  ): Promise<void> {
     try {
       const gitDir = path.join(workspacePath, '.git');
-      if (!fs.existsSync(gitDir)) return;
+      if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return;
 
       const excludePath = path.join(gitDir, 'info', 'exclude');
       const infoDir = path.dirname(excludePath);
@@ -113,20 +147,33 @@ export class GitService {
         content = fs.readFileSync(excludePath, 'utf8');
       }
 
-      if (!content.includes(artifactName)) {
-        fs.appendFileSync(excludePath, `\n# Context Handoff Bridge Transient Artifacts\n${artifactName}\n`);
-      }
+      const existingLines = new Set(content.split(/\r?\n/).map((line) => line.trim()));
+      const requestedList = Array.isArray(artifacts) ? artifacts : [artifacts];
+      const missing = requestedList.map((a) => a.trim()).filter((a) => a.length > 0 && !existingLines.has(a));
+
+      if (missing.length === 0) return;
+
+      const header = '# Context Handoff Bridge Transient Artifacts';
+      const prefix = content.length > 0 && !content.endsWith('\n') ? '\n' : '';
+      const headerBlock = existingLines.has(header) ? '' : `${prefix}${header}\n`;
+      const body = `${missing.join('\n')}\n`;
+
+      fs.appendFileSync(excludePath, `${headerBlock ? headerBlock : prefix}${body}`);
     } catch {
       // Ignora silenciosamente se não for repo Git ou sem permissão
     }
   }
 
   private runGit(workspacePath: string, cmd: string): string {
+    return this.runGitRaw(workspacePath, cmd).trim();
+  }
+
+  private runGitRaw(workspacePath: string, cmd: string): string {
     return execSync(`git ${cmd}`, {
       cwd: workspacePath,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 2000
-    }).trim();
+      timeout: 2000,
+    }).replace(/[\r\n]+$/, '');
   }
 }

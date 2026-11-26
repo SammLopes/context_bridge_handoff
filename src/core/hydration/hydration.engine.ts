@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HandoffSession } from '../../types/session.js';
-import type { UserNode, DecisionNode, GoalNode, FileNode, ErrorNode, ConceptNode } from '../../types/nodes.js';
+import type {
+  UserNode,
+  DecisionNode,
+  GoalNode,
+  FileNode,
+  ErrorNode,
+  ConceptNode,
+} from '../../types/nodes.js';
 import { TokenBudgetManager } from './budget.js';
 
 export interface HydrationResult {
@@ -16,11 +23,12 @@ export class HydrationEngine {
 
   /**
    * Compila o payload estruturado em Markdown respeitando deterministamente
-   * o limite estrito de 45.000 tokens (ADR 002 e Artigo II).
+   * o limite estrito de tokens configurado no TokenBudgetManager (ADR 002 e Artigo II).
    */
   public buildContextMarkdown(session: HandoffSession): { markdown: string; prunedCount: number } {
-    const { acceptedNodes, prunedNodes } = this.budgetManager.enforceBudget(session.nodes);
+    const { acceptedNodes, prunedNodes, footnoteNotice } = this.budgetManager.enforceBudget(session.nodes);
 
+    const acceptedById = new Map(acceptedNodes.map((n) => [n.id, n]));
     const userNodes = acceptedNodes.filter((n) => n.type === 'UserNode') as UserNode[];
     const decisionNodes = acceptedNodes.filter((n) => n.type === 'DecisionNode') as DecisionNode[];
     const goalNodes = acceptedNodes.filter((n) => n.type === 'GoalNode') as GoalNode[];
@@ -34,7 +42,9 @@ export class HydrationEngine {
     lines.push(`> **Origem:** ${session.source_agent} ➔ **Destino:** ${session.target_agent}`);
     lines.push(`> **Timestamp:** ${session.timestamp} | **Sessão ID:** \`${session.session_id}\``);
     if (session.git) {
-      lines.push(`> **Git Branch:** \`${session.git.branch}\` | **Commit:** \`${session.git.commit_sha}\` | **Dirty:** ${session.git.is_dirty ? 'Sim' : 'Não'}`);
+      lines.push(
+        `> **Git Branch:** \`${session.git.branch}\` | **Commit:** \`${session.git.commit_sha}\` | **Dirty:** ${session.git.is_dirty ? 'Sim' : 'Não'}`
+      );
     }
     lines.push('');
 
@@ -101,9 +111,25 @@ export class HydrationEngine {
       lines.push('');
     }
 
-    if (prunedNodes.length > 0) {
+    // Relações Causais (Arestas) entre nós aceitos pelo orçamento
+    const activeEdges = (session.edges || []).filter(
+      (edge) => acceptedById.has(edge.source) && acceptedById.has(edge.target)
+    );
+    if (activeEdges.length > 0) {
+      lines.push('## 🔗 Relações Causais (Arestas)');
+      for (const edge of activeEdges) {
+        const sourceNode = acceptedById.get(edge.source)!;
+        const targetNode = acceptedById.get(edge.target)!;
+        lines.push(
+          `- \`${edge.source}\` (${sourceNode.label}) --[**${edge.relation}**]--> \`${edge.target}\` (${targetNode.label})`
+        );
+      }
+      lines.push('');
+    }
+
+    if (prunedNodes.length > 0 && footnoteNotice) {
       lines.push('---');
-      lines.push(`> *Nota de Governança:* ${prunedNodes.length} nós de menor relevância foram podados para respeitar o teto estrito de 45.000 tokens da ADR 002.`);
+      lines.push(footnoteNotice.trim());
     }
 
     return {

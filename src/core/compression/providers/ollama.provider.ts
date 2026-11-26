@@ -1,18 +1,25 @@
 import type { z } from 'zod';
 import type { HandoffSession } from '../../../types/session.js';
 import type { CompressionInput, MergeInput, LLMProvider } from '../provider.interface.js';
+import { HANDOFF_SESSION_JSON_SPEC, sanitizeRawSession } from '../schema-prompt.js';
 
 export class OllamaProvider implements LLMProvider {
   public readonly providerName = 'ollama';
   public readonly defaultModel: string;
   public readonly host: string;
 
-  constructor(host: string = 'http://127.0.0.1:11434', model: string = 'qwen2.5-coder:7b') {
+  constructor(
+    host: string = process.env.OLLAMA_HOST || 'http://127.0.0.1:11434',
+    model: string = 'qwen2.5-coder:7b'
+  ) {
     this.host = host.replace(/\/$/, '');
     this.defaultModel = model;
   }
 
-  public async compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
+  public async compress(
+    input: CompressionInput,
+    schema: z.ZodType<HandoffSession, any, any>
+  ): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -20,7 +27,7 @@ Target Agent: ${input.targetAgent}
 Raw Transcript:
 ${input.rawTranscript}
 
-Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato HandoffSession.`;
+Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato HandoffSession v1.1.0.`;
 
     const response = await fetch(`${this.host}/api/chat`, {
       method: 'POST',
@@ -28,7 +35,7 @@ Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato 
       body: JSON.stringify({
         model: this.defaultModel,
         messages: [
-          { role: 'system', content: input.systemPrompt },
+          { role: 'system', content: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}` },
           { role: 'user', content: userPrompt },
         ],
         format: 'json',
@@ -47,10 +54,18 @@ Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato 
     }
 
     const parsed = JSON.parse(content);
-    return schema.parse(parsed);
+    const sanitized = sanitizeRawSession(parsed, {
+      workspacePath: input.workspacePath,
+      sourceAgent: input.sourceAgent,
+      targetAgent: input.targetAgent,
+    });
+    return schema.parse(sanitized);
   }
 
-  public async merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
+  public async merge(
+    input: MergeInput,
+    schema: z.ZodType<HandoffSession, any, any>
+  ): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -61,7 +76,7 @@ ${JSON.stringify(input.previousSession, null, 2)}
 Nova Transcrição Recente:
 ${input.rawTranscript}
 
-Reconcilie o grafo anterior com a nova transcrição conforme as regras de negócio e retorne exclusivamente o JSON de HandoffSession.`;
+Reconcilie o grafo anterior com a nova transcrição conforme as regras de negócio e retorne exclusivamente o JSON de HandoffSession v1.1.0.`;
 
     const response = await fetch(`${this.host}/api/chat`, {
       method: 'POST',
@@ -69,7 +84,7 @@ Reconcilie o grafo anterior com a nova transcrição conforme as regras de negó
       body: JSON.stringify({
         model: this.defaultModel,
         messages: [
-          { role: 'system', content: input.systemPrompt },
+          { role: 'system', content: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}` },
           { role: 'user', content: userPrompt },
         ],
         format: 'json',
@@ -88,6 +103,11 @@ Reconcilie o grafo anterior com a nova transcrição conforme as regras de negó
     }
 
     const parsed = JSON.parse(content);
-    return schema.parse(parsed);
+    const sanitized = sanitizeRawSession(parsed, {
+      workspacePath: input.workspacePath,
+      sourceAgent: input.sourceAgent,
+      targetAgent: input.targetAgent,
+    });
+    return schema.parse(sanitized);
   }
 }

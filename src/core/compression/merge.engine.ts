@@ -5,10 +5,13 @@ import type { GraphEdge } from '../../types/edges.js';
 export class MergeEngine {
   /**
    * Reconcilia o Grafo de Conhecimento Semântico anterior com a nova extração,
-   * aplicando evolução de ciclo de vida (metas, erros, purga de UserNodes).
+   * aplicando evolução de ciclo de vida (metas, erros, purga de UserNodes),
+   * deduplicação semântica de FileNodes por `file_path` e remapeamento/higienização de arestas.
    */
   public reconcileGraph(previousSession: HandoffSession, newSession: HandoffSession): HandoffSession {
     const nodeMap = new Map<string, AnyGraphNode>();
+    const filePathToCanonicalId = new Map<string, string>();
+    const idAliasMap = new Map<string, string>();
 
     // 1. Processar nós da sessão anterior (preservar histórico e decisões)
     for (const node of previousSession.nodes) {
@@ -17,28 +20,60 @@ export class MergeEngine {
         continue;
       }
       nodeMap.set(node.id, { ...node });
+      if (node.type === 'FileNode') {
+        filePathToCanonicalId.set(node.file_path, node.id);
+      }
     }
 
-    // 2. Mesclar nós da nova sessão
+    // 2. Mesclar nós da nova sessão (por ID ou chave semântica canônica `file_path`)
     for (const node of newSession.nodes) {
       if (nodeMap.has(node.id)) {
         const existing = nodeMap.get(node.id)!;
         const merged = this.mergeIndividualNode(existing, node);
         nodeMap.set(node.id, merged);
+        if (merged.type === 'FileNode') {
+          filePathToCanonicalId.set(merged.file_path, merged.id);
+        }
+      } else if (node.type === 'FileNode' && filePathToCanonicalId.has(node.file_path)) {
+        const canonicalId = filePathToCanonicalId.get(node.file_path)!;
+        const existing = nodeMap.get(canonicalId)!;
+        idAliasMap.set(node.id, canonicalId);
+        const merged = this.mergeIndividualNode(existing, { ...node, id: canonicalId });
+        nodeMap.set(canonicalId, merged);
       } else {
         nodeMap.set(node.id, { ...node });
+        if (node.type === 'FileNode') {
+          filePathToCanonicalId.set(node.file_path, node.id);
+        }
       }
     }
 
     const mergedNodes = Array.from(nodeMap.values());
     const validNodeIds = new Set(mergedNodes.map((n) => n.id));
 
-    // 3. Mesclar e higienizar arestas (sanitização de arestas órfãs)
+    // 3. Mesclar, remapear IDs consolidados e higienizar arestas órfãs
     const edgeMap = new Map<string, GraphEdge>();
+    const semanticEdgeKeys = new Set<string>();
+
     for (const edge of [...previousSession.edges, ...newSession.edges]) {
-      if (validNodeIds.has(edge.source) && validNodeIds.has(edge.target)) {
-        edgeMap.set(edge.id, edge);
+      const remappedSource = idAliasMap.get(edge.source) ?? edge.source;
+      const remappedTarget = idAliasMap.get(edge.target) ?? edge.target;
+
+      if (!validNodeIds.has(remappedSource) || !validNodeIds.has(remappedTarget)) {
+        continue;
       }
+
+      const semanticKey = `${remappedSource}|${edge.relation}|${remappedTarget}`;
+      if (semanticEdgeKeys.has(semanticKey)) {
+        continue;
+      }
+
+      semanticEdgeKeys.add(semanticKey);
+      edgeMap.set(edge.id, {
+        ...edge,
+        source: remappedSource,
+        target: remappedTarget,
+      });
     }
 
     return {
@@ -69,6 +104,7 @@ export class MergeEngine {
       return {
         ...existingGoal,
         ...updateGoal,
+        id: existingGoal.id,
         status: finalStatus,
         updated_at: now,
       };
@@ -86,18 +122,20 @@ export class MergeEngine {
       return {
         ...existingError,
         ...updateError,
+        id: existingError.id,
         status: finalStatus,
         updated_at: now,
       };
     }
 
-    // Se for FileNode, combinar status de modificação
+    // Se for FileNode, combinar status de modificação mantendo o ID canônico
     if (existing.type === 'FileNode' && update.type === 'FileNode') {
       const existingFile = existing as FileNode;
       const updateFile = update as FileNode;
       return {
         ...existingFile,
         ...updateFile,
+        id: existingFile.id,
         status: updateFile.status === 'modified' ? 'modified' : existingFile.status,
         updated_at: now,
       };
@@ -106,6 +144,7 @@ export class MergeEngine {
     return {
       ...existing,
       ...update,
+      id: existing.id,
       updated_at: now,
     } as AnyGraphNode;
   }

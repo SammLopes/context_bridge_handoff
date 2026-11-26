@@ -72,6 +72,45 @@ export class InteractiveTUI {
     return true;
   }
 
+  /**
+   * Permite ao operador curar rapidamente os nós do grafo via multiselect,
+   * blindando incondicionalmente os nós de Tier 1 (UserNode e DecisionNode ativos).
+   */
+  public async curateNodes(nodes: AnyGraphNode[]): Promise<AnyGraphNode[]> {
+    const tier1Nodes = nodes.filter(
+      (n) => n.type === 'UserNode' || (n.type === 'DecisionNode' && n.status === 'active')
+    );
+    const curatableNodes = nodes.filter(
+      (n) => !(n.type === 'UserNode' || (n.type === 'DecisionNode' && n.status === 'active'))
+    );
+
+    if (curatableNodes.length === 0) {
+      return nodes;
+    }
+
+    const selectedIds = await p.multiselect({
+      message: `Curadoria do Grafo (${tier1Nodes.length} nó(s) Tier 1 blindados). Desmarque ruídos antes de hidratar:`,
+      options: curatableNodes.map((node) => ({
+        value: node.id,
+        label: `[${node.type}] ${node.label}`,
+        hint: node.content_summary.slice(0, 60),
+      })),
+      initialValues: curatableNodes.map((n) => n.id),
+      required: false,
+    });
+
+    if (p.isCancel(selectedIds)) {
+      p.cancel('Operação de handoff cancelada durante a curadoria.');
+      process.exit(0);
+    }
+
+    const selectedSet = new Set(selectedIds as string[]);
+    return [
+      ...tier1Nodes,
+      ...curatableNodes.filter((n) => selectedSet.has(n.id)),
+    ];
+  }
+
   public async promptLoopReturn(completedAgent: string): Promise<boolean> {
     const shouldReturn = await p.confirm({
       message: `Sessão do agente '${completedAgent}' concluída. Deseja capturar o novo progresso e retornar para o agente anterior?`,
@@ -82,16 +121,22 @@ export class InteractiveTUI {
   }
 
   public renderSuccess(result: HandoffExecutionResult): void {
-    const { session, hydration } = result;
-    p.note(
-      [
-        `Sessão: ${chalk.cyan(session.session_id)}`,
-        `Origem ➔ Destino: ${chalk.green(session.source_agent)} ➔ ${chalk.green(session.target_agent)}`,
-        `Nós no Grafo: ${chalk.yellow(String(session.nodes.length))} (${hydration.prunedCount} podados)`,
-        `Tokens Estimados: ${chalk.yellow(String(hydration.tokenCount))} / 45.000 max`,
-        `Arquivo de Contexto: ${chalk.gray(hydration.contextFilePath)}`,
-      ].join('\n'),
-      'Handoff Preparado com Sucesso'
-    );
+    const { session, hydration, compressionMeta } = result;
+    const summaryLines = [
+      `Sessão: ${chalk.cyan(session.session_id)}`,
+      `Origem ➔ Destino: ${chalk.green(session.source_agent)} ➔ ${chalk.green(session.target_agent)}`,
+      `Nós no Grafo: ${chalk.yellow(String(session.nodes.length))} (${hydration.prunedCount} podados) | Arestas: ${chalk.yellow(String(session.edges.length))}`,
+      `Tokens Estimados: ${chalk.yellow(String(hydration.tokenCount))} / 45.000 max`,
+      `Arquivo de Contexto: ${chalk.gray(hydration.contextFilePath)}`,
+    ];
+
+    if (compressionMeta) {
+      const engineLine = compressionMeta.usedFallback
+        ? `Motor de Síntese: ${chalk.yellow('Fallback Offline (GitHeuristic)')}${compressionMeta.fallbackReason ? chalk.gray(` — ${compressionMeta.fallbackReason}`) : ''}`
+        : `Motor de Síntese: ${chalk.green(compressionMeta.providerUsed)}`;
+      summaryLines.push(engineLine);
+    }
+
+    p.note(summaryLines.join('\n'), 'Handoff Preparado com Sucesso');
   }
 }

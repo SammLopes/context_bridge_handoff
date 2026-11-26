@@ -6,7 +6,7 @@ import { HandoffSessionSchema } from '../../types/session.js';
 export class SessionStore {
   /**
    * Salva o snapshot da sessão como o estado mais recente (`latest.json`)
-   * e opcionalmente em histórico rotativo.
+   * utilizando escrita atômica (arquivo temporário + renameSync) para evitar corrupção em caso de SIGINT.
    */
   public async saveLatest(workspacePath: string, session: HandoffSession): Promise<void> {
     const sessionsDir = path.join(workspacePath, '.handoff', 'sessions');
@@ -15,8 +15,11 @@ export class SessionStore {
     }
 
     const latestFile = path.join(sessionsDir, 'latest.json');
+    const tmpFile = path.join(sessionsDir, `latest.${process.pid}.${Date.now()}.tmp`);
     const content = JSON.stringify(session, null, 2);
-    fs.writeFileSync(latestFile, content, { mode: 0o600 });
+
+    fs.writeFileSync(tmpFile, content, { mode: 0o600 });
+    fs.renameSync(tmpFile, latestFile);
   }
 
   /**
@@ -38,7 +41,20 @@ export class SessionStore {
   }
 
   /**
-   * Exclui o arquivo de estado recente.
+   * Remove apenas os artefatos efêmeros transitórios (.handoff_context.md) preservando o histórico latest.json.
+   */
+  public async clearTransientArtifacts(
+    workspacePath: string,
+    contextFileName: string = '.handoff_context.md'
+  ): Promise<void> {
+    const contextFile = path.join(workspacePath, contextFileName);
+    if (fs.existsSync(contextFile)) {
+      fs.unlinkSync(contextFile);
+    }
+  }
+
+  /**
+   * Exclui o arquivo de estado recente (latest.json).
    */
   public async clearSession(workspacePath: string): Promise<void> {
     const latestFile = path.join(workspacePath, '.handoff', 'sessions', 'latest.json');

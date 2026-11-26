@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { BaseAdapter } from './base.adapter.js';
+import { BaseAdapter, MAX_TRANSCRIPT_CHARS } from './base.adapter.js';
 import type { AgentSessionInfo, AgentSpawnConfig } from './adapter.interface.js';
 
 export class ClaudeAdapter extends BaseAdapter {
@@ -23,7 +23,7 @@ export class ClaudeAdapter extends BaseAdapter {
     // 2. Verifica se há projetos cadastrados sob ~/.claude/projects
     const projectsDir = path.join(this.baseClaudeDir, 'projects');
     if (fs.existsSync(projectsDir)) {
-      const sanitized = workspacePath.replace(/[^a-zA-Z0-9_-]/g, '-');
+      const sanitized = path.resolve(workspacePath).replace(/[^a-zA-Z0-9_-]/g, '-');
       const candidates = fs.readdirSync(projectsDir);
       if (candidates.some((c) => c.includes(sanitized))) {
         return true;
@@ -38,17 +38,20 @@ export class ClaudeAdapter extends BaseAdapter {
     const projectsDir = path.join(this.baseClaudeDir, 'projects');
 
     if (fs.existsSync(projectsDir)) {
-      const sanitized = workspacePath.replace(/[^a-zA-Z0-9_-]/g, '-');
+      const sanitized = path.resolve(workspacePath).replace(/[^a-zA-Z0-9_-]/g, '-');
       const matching = fs.readdirSync(projectsDir).filter((c) => c.includes(sanitized));
 
       if (matching.length > 0) {
         const latestProjectDir = path.join(projectsDir, matching[0]);
-        const recentFiles = this.readRecentFiles(latestProjectDir, 2);
-        if (recentFiles.length > 0) {
+        // Filtra preferencialmente arquivos .jsonl de sessão do Claude Code
+        const jsonlFiles = this.readRecentFiles(latestProjectDir, 2, '.jsonl');
+        const targetFiles = jsonlFiles.length > 0 ? jsonlFiles : this.readRecentFiles(latestProjectDir, 1);
+
+        if (targetFiles.length > 0) {
           try {
-            transcript = fs.readFileSync(recentFiles[0], 'utf8');
+            transcript = this.extractWindowedClaudeJsonl(targetFiles[0]);
           } catch {
-            // Segue para fallback
+            // Segue para fallback descritivo
           }
         }
       }
@@ -66,22 +69,80 @@ export class ClaudeAdapter extends BaseAdapter {
   }
 
   public getSpawnConfig(
-    workspacePath: string,
+    _workspacePath: string,
     contextFilePath: string,
     inlinePrompt?: string
   ): AgentSpawnConfig {
-    const args: string[] = [];
-
-    // Se houver prompt de instrução curto (<= 150 caracteres)
-    if (inlinePrompt && inlinePrompt.length <= 150) {
-      args.push('--prompt', `${inlinePrompt} (Contexto em ${contextFilePath})`);
-    } else {
-      args.push('--prompt', `Retome o trabalho utilizando o contexto semântico em ${contextFilePath}`);
-    }
-
+    // Modo interativo: prompt inicial curto (<= 150 chars) como argumento posicional no `claude "<prompt>"`
+    const prompt = this.buildShortSpawnPrompt(contextFilePath, inlinePrompt);
     return {
       command: 'claude',
-      args,
+      args: [prompt],
     };
+  }
+
+  private extractWindowedClaudeJsonl(filePath: string): string {
+    const rawTail = this.readFileTail(filePath, 256 * 1024);
+    const lines = rawTail.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const extractedEntries: string[] = [];
+
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        const message = parsed.message as Record<string, unknown> | undefined;
+        const role =
+          (typeof message?.role === 'string' && message.role) ||
+          (typeof parsed.type === 'string' && parsed.type) ||
+          '';
+
+        const text = this.extractMessageText(message?.content ?? parsed.content);
+        if (text) {
+          const tag = role ? `[${role.toUpperCase()}]: ` : '';
+          extractedEntries.push(`${tag}${text}`);
+        }
+      } catch {
+        // Ignora linhas não-JSON
+      }
+    }
+
+    if (extractedEntries.length === 0) {
+      return rawTail.slice(-MAX_TRANSCRIPT_CHARS);
+    }
+
+    const windowed: string[] = [];
+    let totalChars = 0;
+    for (let i = extractedEntries.length - 1; i >= 0; i--) {
+      const entry = extractedEntries[i];
+      if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
+        if (windowed.length === 0) {
+          windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
+        }
+        break;
+      }
+      windowed.unshift(entry);
+      totalChars += entry.length + 1;
+    }
+
+    return windowed.join('\n');
+  }
+
+  private extractMessageText(content: unknown): string {
+    if (typeof content === 'string') {
+      return content.trim();
+    }
+    if (Array.isArray(content)) {
+      return content
+        .map((part) => {
+          if (typeof part === 'string') return part;
+          if (part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string') {
+            return (part as Record<string, unknown>).text as string;
+          }
+          return '';
+        })
+        .filter((s) => s.length > 0)
+        .join(' ')
+        .trim();
+    }
+    return '';
   }
 }

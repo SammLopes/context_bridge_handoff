@@ -47,7 +47,7 @@ describe('Fase 6: Teste End-to-End (E2E) de Ciclo Completo (A ➔ B ➔ A)', () 
     fs.rmSync(tmpWorkspace, { recursive: true, force: true });
   });
 
-  it('deve executar o ciclo completo de transição A ➔ B e reconciliação B ➔ A com preservação de estado', async () => {
+  it('deve executar o ciclo completo de transição A ➔ B e reconciliação B ➔ A isolando artefatos do Git', async () => {
     // 1. Simular trabalho do Agente A (modifica arquivo)
     fs.appendFileSync(path.join(tmpWorkspace, 'README.md'), '\nFeature implementada pelo Agente A.\n');
 
@@ -65,6 +65,14 @@ describe('Fase 6: Teste End-to-End (E2E) de Ciclo Completo (A ➔ B ➔ A)', () 
     expect(handoff1.session).toBeDefined();
     expect(handoff1.hydration.contextFilePath).toContain('.handoff_context.md');
     expect(fs.existsSync(handoff1.hydration.contextFilePath)).toBe(true);
+
+    // Verifica que .handoff_context.md e .handoff/ foram isolados no .git/info/exclude
+    const gitStatusAfter1 = execSync('git status --porcelain', {
+      cwd: tmpWorkspace,
+      encoding: 'utf8',
+    });
+    expect(gitStatusAfter1).not.toContain('.handoff_context.md');
+    expect(gitStatusAfter1).not.toContain('.handoff/');
 
     const context1 = fs.readFileSync(handoff1.hydration.contextFilePath, 'utf8');
     expect(context1).toContain('Agente B: Por favor, crie o arquivo de testes.');
@@ -87,13 +95,18 @@ describe('Fase 6: Teste End-to-End (E2E) de Ciclo Completo (A ➔ B ➔ A)', () 
     const context2 = fs.readFileSync(handoff2.hydration.contextFilePath, 'utf8');
     expect(context2).toContain('Agente A: Testes concluídos, faça o commit final.');
 
-    // Verificar se latest.json foi atualizado
+    // Verificar se latest.json foi atualizado e limpo adequadamente
     const latest = await engine.getLatestGraph(tmpWorkspace);
     expect(latest).not.toBeNull();
     expect(latest?.workspace_path).toBe(tmpWorkspace);
 
-    // Limpeza
-    await engine.clearSession(tmpWorkspace);
+    // Limpeza efêmera preserva latest.json
+    await engine.cleanTransient(tmpWorkspace);
     expect(fs.existsSync(path.join(tmpWorkspace, '.handoff_context.md'))).toBe(false);
+    expect(await engine.getLatestGraph(tmpWorkspace)).not.toBeNull();
+
+    // Limpeza total remove latest.json
+    await engine.clearSession(tmpWorkspace);
+    expect(await engine.getLatestGraph(tmpWorkspace)).toBeNull();
   });
 });

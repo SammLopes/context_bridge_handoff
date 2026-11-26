@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { GeminiProvider } from '../src/core/compression/providers/gemini.provider.js';
 import { AnthropicProvider } from '../src/core/compression/providers/anthropic.provider.js';
 import { OllamaProvider } from '../src/core/compression/providers/ollama.provider.js';
@@ -47,15 +47,21 @@ const mockMergeInput: MergeInput = {
 };
 
 describe('Fase 1: Provedores Concretos de LLM', () => {
+  const originalOllamaHost = process.env.OLLAMA_HOST;
+
+  afterEach(() => {
+    if (originalOllamaHost === undefined) delete process.env.OLLAMA_HOST;
+    else process.env.OLLAMA_HOST = originalOllamaHost;
+  });
+
   describe('GeminiProvider', () => {
     it('deve exigir apiKey no construtor', () => {
       expect(() => new GeminiProvider('')).toThrow('GeminiProvider requer uma apiKey válida');
     });
 
-    it('deve executar compress() com structured output JSON e validar schema Zod', async () => {
+    it('deve executar compress() injetando contrato JSON no systemInstruction e validar schema Zod', async () => {
       const provider = new GeminiProvider('fake-gemini-key');
 
-      // Mock generateContent
       const mockGenerateContent = vi.fn().mockResolvedValue({
         response: {
           text: () => JSON.stringify(mockValidSession),
@@ -63,12 +69,17 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
       });
 
       // @ts-expect-error accessing private client for mocking
-      vi.spyOn(provider.client, 'getGenerativeModel').mockReturnValue({
+      const getModelSpy = vi.spyOn(provider.client, 'getGenerativeModel').mockReturnValue({
         generateContent: mockGenerateContent,
       });
 
       const result = await provider.compress(mockInput, HandoffSessionSchema);
 
+      expect(getModelSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          systemInstruction: expect.stringContaining('HandoffSession v1.1.0'),
+        })
+      );
       expect(mockGenerateContent).toHaveBeenCalled();
       expect(result.session_id).toBe('session-test-001');
       expect(result.source_agent).toBe('claude');
@@ -101,7 +112,35 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
       expect(() => new AnthropicProvider('')).toThrow('AnthropicProvider requer uma apiKey válida');
     });
 
-    it('deve executar compress() com extração de bloco de texto e parse JSON', async () => {
+    it('deve usar Tool Use nativo (emit_handoff_session) quando retornado pela API', async () => {
+      const provider = new AnthropicProvider('fake-anthropic-key');
+
+      // @ts-expect-error accessing private client for mocking
+      const createSpy = vi.spyOn(provider.client.messages, 'create').mockResolvedValue({
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_123',
+            name: 'emit_handoff_session',
+            input: mockValidSession,
+          },
+        ],
+      } as any);
+
+      const result = await provider.compress(mockInput, HandoffSessionSchema);
+
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tool_choice: { type: 'tool', name: 'emit_handoff_session' },
+          tools: expect.arrayContaining([
+            expect.objectContaining({ name: 'emit_handoff_session' }),
+          ]),
+        })
+      );
+      expect(result.session_id).toBe('session-test-001');
+    });
+
+    it('deve executar compress() com fallback de bloco de texto JSON', async () => {
       const provider = new AnthropicProvider('fake-anthropic-key');
 
       // @ts-expect-error accessing private client for mocking
@@ -142,6 +181,12 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
   describe('OllamaProvider', () => {
     beforeEach(() => {
       vi.restoreAllMocks();
+    });
+
+    it('deve respeitar OLLAMA_HOST como default do construtor', () => {
+      process.env.OLLAMA_HOST = 'http://10.0.0.2:11434/';
+      const provider = new OllamaProvider();
+      expect(provider.host).toBe('http://10.0.0.2:11434');
     });
 
     it('deve executar compress() chamando o endpoint HTTP do Ollama', async () => {

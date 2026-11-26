@@ -9,8 +9,15 @@ import { GeminiProvider } from './providers/gemini.provider.js';
 import { AnthropicProvider } from './providers/anthropic.provider.js';
 import { OllamaProvider } from './providers/ollama.provider.js';
 
+export interface CompressionExecutionMeta {
+  providerUsed: string;
+  usedFallback: boolean;
+  fallbackReason?: string;
+}
+
 export class SemanticCompressionEngine {
   private readonly mergeEngine: MergeEngine;
+  private lastExecutionMeta: CompressionExecutionMeta | null = null;
 
   constructor(
     private readonly providerFactory: ProviderFactory = new ProviderFactory(),
@@ -21,6 +28,10 @@ export class SemanticCompressionEngine {
     this.registerDefaultProviders();
   }
 
+  public getLastExecutionMeta(): CompressionExecutionMeta | null {
+    return this.lastExecutionMeta;
+  }
+
   /**
    * Executa a síntese semântica com Structured Output.
    * Se falhar ou não houver credencial/provedor, ativa fallback estático determinístico.
@@ -29,16 +40,35 @@ export class SemanticCompressionEngine {
     try {
       const provider = await this.resolveActiveProvider();
       if (!provider) {
+        const requested = process.env.GCH_PROVIDER?.trim();
+        this.lastExecutionMeta = {
+          providerUsed: 'git-heuristic-fallback',
+          usedFallback: true,
+          fallbackReason: requested
+            ? `Provedor solicitado '${requested}' indisponível ou sem credencial configurada`
+            : 'Nenhum provedor LLM disponível',
+        };
         return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
       }
 
       // Timeout de segurança de 8 segundos
-      return await this.withTimeout(
+      const session = await this.withTimeout(
         provider.compress(input, HandoffSessionSchema),
         8000,
         `Timeout do provedor ${provider.providerName}`
       );
-    } catch {
+      this.lastExecutionMeta = {
+        providerUsed: provider.providerName,
+        usedFallback: false,
+      };
+      return session;
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.lastExecutionMeta = {
+        providerUsed: 'git-heuristic-fallback',
+        usedFallback: true,
+        fallbackReason: reason,
+      };
       return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
     }
   }
@@ -50,6 +80,14 @@ export class SemanticCompressionEngine {
     try {
       const provider = await this.resolveActiveProvider();
       if (!provider) {
+        const requested = process.env.GCH_PROVIDER?.trim();
+        this.lastExecutionMeta = {
+          providerUsed: 'git-heuristic-fallback',
+          usedFallback: true,
+          fallbackReason: requested
+            ? `Provedor solicitado '${requested}' indisponível ou sem credencial configurada`
+            : 'Nenhum provedor LLM disponível',
+        };
         const fallbackSession = await this.fallback.execute(
           input.workspacePath,
           input.sourceAgent,
@@ -64,8 +102,18 @@ export class SemanticCompressionEngine {
         `Timeout de merge do provedor ${provider.providerName}`
       );
 
+      this.lastExecutionMeta = {
+        providerUsed: provider.providerName,
+        usedFallback: false,
+      };
       return this.mergeEngine.reconcileGraph(input.previousSession, rawMerged);
-    } catch {
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.lastExecutionMeta = {
+        providerUsed: 'git-heuristic-fallback',
+        usedFallback: true,
+        fallbackReason: reason,
+      };
       const fallbackSession = await this.fallback.execute(
         input.workspacePath,
         input.sourceAgent,
@@ -77,10 +125,9 @@ export class SemanticCompressionEngine {
 
   public async resolveActiveProvider(): Promise<LLMProvider | null> {
     // 1. Provedor explicitamente selecionado via env GCH_PROVIDER
-    const requested = process.env.GCH_PROVIDER?.toLowerCase();
+    const requested = process.env.GCH_PROVIDER?.trim().toLowerCase();
     if (requested) {
-      const provider = this.tryBuildProvider(requested);
-      if (provider) return provider;
+      return this.resolveExplicitProvider(requested);
     }
 
     // 2. Gemini
@@ -96,7 +143,29 @@ export class SemanticCompressionEngine {
     }
 
     // 4. Ollama (offline local)
-    return new OllamaProvider();
+    return new OllamaProvider(process.env.OLLAMA_HOST || 'http://127.0.0.1:11434');
+  }
+
+  private async resolveExplicitProvider(name: string): Promise<LLMProvider | null> {
+    if (name === 'gemini') {
+      const registered = this.tryBuildProvider('gemini');
+      if (registered) return registered;
+      const key = await this.credentialsProvider.getApiKey('gemini');
+      return key ? new GeminiProvider(key) : null;
+    }
+
+    if (name === 'anthropic') {
+      const registered = this.tryBuildProvider('anthropic');
+      if (registered) return registered;
+      const key = await this.credentialsProvider.getApiKey('anthropic');
+      return key ? new AnthropicProvider(key) : null;
+    }
+
+    if (name === 'ollama') {
+      return new OllamaProvider(process.env.OLLAMA_HOST || 'http://127.0.0.1:11434');
+    }
+
+    return this.tryBuildProvider(name);
   }
 
   private tryBuildProvider(name: string): LLMProvider | null {
@@ -108,8 +177,10 @@ export class SemanticCompressionEngine {
   }
 
   private registerDefaultProviders(): void {
-    // Registra Ollama como provedor padrão local
-    this.providerFactory.register(new OllamaProvider());
+    // Registra Ollama como provedor padrão local na factory
+    this.providerFactory.register(
+      new OllamaProvider(process.env.OLLAMA_HOST || 'http://127.0.0.1:11434')
+    );
   }
 
   private async withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {

@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import type { z } from 'zod';
 import type { HandoffSession } from '../../../types/session.js';
 import type { CompressionInput, MergeInput, LLMProvider } from '../provider.interface.js';
+import { EMIT_HANDOFF_TOOL, HANDOFF_SESSION_JSON_SPEC, sanitizeRawSession } from '../schema-prompt.js';
 
 export class AnthropicProvider implements LLMProvider {
   public readonly providerName = 'anthropic';
@@ -16,7 +17,10 @@ export class AnthropicProvider implements LLMProvider {
     this.client = new Anthropic({ apiKey });
   }
 
-  public async compress(input: CompressionInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
+  public async compress(
+    input: CompressionInput,
+    schema: z.ZodType<HandoffSession, any, any>
+  ): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -24,26 +28,30 @@ Target Agent: ${input.targetAgent}
 Raw Transcript:
 ${input.rawTranscript}
 
-Você deve responder exclusivamente com um bloco JSON válido representando o HandoffSession consolidado, sem preâmbulo ou markdown fora do JSON.`;
+Emita o Grafo de Conhecimento Semântico Transitivo usando a ferramenta emit_handoff_session (ou JSON estrito HandoffSession v1.1.0).`;
 
     const response = await this.client.messages.create({
       model: this.defaultModel,
       max_tokens: 4096,
-      system: input.systemPrompt,
+      system: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}`,
+      tools: [EMIT_HANDOFF_TOOL],
+      tool_choice: { type: 'tool', name: EMIT_HANDOFF_TOOL.name },
       messages: [{ role: 'user', content: userPrompt }],
     });
 
-    const contentBlock = response.content[0];
-    if (!contentBlock || contentBlock.type !== 'text') {
-      throw new Error('AnthropicProvider: Resposta sem bloco de texto válido');
-    }
-
-    const text = this.extractJson(contentBlock.text);
-    const parsed = JSON.parse(text);
-    return schema.parse(parsed);
+    const parsed = this.extractPayload(response.content);
+    const sanitized = sanitizeRawSession(parsed, {
+      workspacePath: input.workspacePath,
+      sourceAgent: input.sourceAgent,
+      targetAgent: input.targetAgent,
+    });
+    return schema.parse(sanitized);
   }
 
-  public async merge(input: MergeInput, schema: z.ZodType<HandoffSession, any, any>): Promise<HandoffSession> {
+  public async merge(
+    input: MergeInput,
+    schema: z.ZodType<HandoffSession, any, any>
+  ): Promise<HandoffSession> {
     const userPrompt = `Workspace: ${input.workspacePath}
 Source Agent: ${input.sourceAgent}
 Target Agent: ${input.targetAgent}
@@ -58,23 +66,47 @@ Reconcilie o grafo anterior com a nova transcrição:
 - Atualize status de GoalNode pendentes para completed se realizados;
 - Atualize status de ErrorNode ativos para resolved se superados;
 - Preserve nós e decisões históricas essenciais;
-- Retorne exclusivamente o JSON consolidado estritamente conforme o contrato HandoffSession.`;
+- Reaproveite IDs existentes sempre que se referirem ao mesmo arquivo ou meta;
+- Emita o JSON consolidado usando a ferramenta emit_handoff_session.`;
 
     const response = await this.client.messages.create({
       model: this.defaultModel,
       max_tokens: 4096,
-      system: input.systemPrompt,
+      system: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}`,
+      tools: [EMIT_HANDOFF_TOOL],
+      tool_choice: { type: 'tool', name: EMIT_HANDOFF_TOOL.name },
       messages: [{ role: 'user', content: userPrompt }],
     });
 
-    const contentBlock = response.content[0];
-    if (!contentBlock || contentBlock.type !== 'text') {
-      throw new Error('AnthropicProvider: Resposta sem bloco de texto válido');
+    const parsed = this.extractPayload(response.content);
+    const sanitized = sanitizeRawSession(parsed, {
+      workspacePath: input.workspacePath,
+      sourceAgent: input.sourceAgent,
+      targetAgent: input.targetAgent,
+    });
+    return schema.parse(sanitized);
+  }
+
+  private extractPayload(contentBlocks: Anthropic.Messages.ContentBlock[]): unknown {
+    // 1. Preferência: Tool Use estruturado (`emit_handoff_session`)
+    const toolBlock = contentBlocks.find(
+      (b): b is Anthropic.Messages.ToolUseBlock =>
+        b.type === 'tool_use' && b.name === EMIT_HANDOFF_TOOL.name
+    );
+    if (toolBlock && toolBlock.input) {
+      return toolBlock.input;
     }
 
-    const text = this.extractJson(contentBlock.text);
-    const parsed = JSON.parse(text);
-    return schema.parse(parsed);
+    // 2. Fallback: bloco de texto JSON
+    const textBlock = contentBlocks.find(
+      (b): b is Anthropic.Messages.TextBlock => b.type === 'text'
+    );
+    if (!textBlock) {
+      throw new Error('AnthropicProvider: Resposta sem bloco tool_use ou text válido');
+    }
+
+    const text = this.extractJson(textBlock.text);
+    return JSON.parse(text);
   }
 
   private extractJson(text: string): string {

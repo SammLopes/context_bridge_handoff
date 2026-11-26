@@ -7,6 +7,7 @@ export * from './security/crypto.js';
 export * from './core/git.js';
 export * from './core/compression/provider.interface.js';
 export * from './core/compression/provider.factory.js';
+export * from './core/compression/schema-prompt.js';
 export * from './core/compression/providers/index.js';
 export * from './core/compression/fallback.heuristic.js';
 export * from './core/compression/merge.engine.js';

@@ -5,12 +5,14 @@ export class GenericCliAdapter extends BaseAdapter {
   public readonly agentName: string;
   public readonly displayName: string;
   private readonly defaultCliCommand: string;
+  private readonly argsTemplate?: string[];
 
-  constructor(agentName: string = 'generic', command: string = 'sh') {
+  constructor(agentName: string = 'generic', command: string = 'sh', argsTemplate?: string[]) {
     super();
     this.agentName = agentName;
     this.displayName = `Generic CLI (${agentName})`;
     this.defaultCliCommand = command;
+    this.argsTemplate = argsTemplate;
   }
 
   public async detect(_workspacePath: string): Promise<boolean> {
@@ -27,14 +29,33 @@ export class GenericCliAdapter extends BaseAdapter {
   }
 
   public getSpawnConfig(
-    workspacePath: string,
+    _workspacePath: string,
     contextFilePath: string,
     inlinePrompt?: string
   ): AgentSpawnConfig {
-    const promptArg = inlinePrompt && inlinePrompt.length <= 150 ? inlinePrompt : `Consuma ${contextFilePath}`;
+    const promptArg = this.buildShortSpawnPrompt(contextFilePath, inlinePrompt);
+
+    if (this.argsTemplate && this.argsTemplate.length > 0) {
+      return {
+        command: this.defaultCliCommand,
+        args: this.argsTemplate.map((arg) =>
+          arg.replace(/\{prompt\}/g, promptArg).replace(/\{contextFile\}/g, contextFilePath)
+        ),
+      };
+    }
+
+    // Modo fallback seguro via shell sem interpolação de string (elimina command injection)
+    if (this.defaultCliCommand === 'sh' || this.defaultCliCommand === 'bash') {
+      return {
+        command: this.defaultCliCommand,
+        args: ['-c', 'printf "%s\\n" "$1"', '--', promptArg],
+      };
+    }
+
+    // Binário CLI customizado: passa o prompt diretamente como argumento posicional
     return {
       command: this.defaultCliCommand,
-      args: ['-c', `echo "${promptArg}"`],
+      args: [promptArg],
     };
   }
 }

@@ -55,6 +55,16 @@ describe('Fase 2: MergeEngine (Reconciliação e Transição de Nós)', () => {
         created_at: '2026-11-22T20:00:00.000Z',
         updated_at: '2026-11-22T20:00:00.000Z',
       },
+      {
+        id: 'file-auth-canonical',
+        type: 'FileNode',
+        label: 'src/auth.ts',
+        content_summary: 'Leitura inicial do módulo de auth',
+        status: 'read',
+        file_path: 'src/auth.ts',
+        created_at: '2026-11-22T20:00:00.000Z',
+        updated_at: '2026-11-22T20:00:00.000Z',
+      },
     ],
     edges: [
       {
@@ -95,10 +105,10 @@ describe('Fase 2: MergeEngine (Reconciliação e Transição de Nós)', () => {
         updated_at: '2026-11-22T20:10:00.000Z',
       },
       {
-        id: 'file-auth',
+        id: 'file-auth-llm-new-id',
         type: 'FileNode',
         label: 'src/auth.ts',
-        content_summary: 'Módulo de auth',
+        content_summary: 'Módulo de auth atualizado com JWT',
         status: 'modified',
         file_path: 'src/auth.ts',
         created_at: '2026-11-22T20:10:00.000Z',
@@ -109,7 +119,7 @@ describe('Fase 2: MergeEngine (Reconciliação e Transição de Nós)', () => {
       {
         id: 'edge-resolved',
         source: 'error-db',
-        target: 'file-auth',
+        target: 'file-auth-llm-new-id',
         relation: 'RESOLVED_IN',
       },
     ],
@@ -142,14 +152,27 @@ describe('Fase 2: MergeEngine (Reconciliação e Transição de Nós)', () => {
     expect(decision?.type).toBe('DecisionNode');
   });
 
+  it('deve deduplicar FileNode por file_path mesmo com IDs distintos e remapear arestas para o ID canônico', () => {
+    const merged = mergeEngine.reconcileGraph(previousSession, newSession);
+
+    const authFileNodes = merged.nodes.filter(
+      (n) => n.type === 'FileNode' && n.file_path === 'src/auth.ts'
+    );
+    expect(authFileNodes.length).toBe(1);
+    expect(authFileNodes[0].id).toBe('file-auth-canonical');
+    expect((authFileNodes[0] as any).status).toBe('modified');
+
+    const edgeResolved = merged.edges.find((e) => e.id === 'edge-resolved');
+    expect(edgeResolved).toBeDefined();
+    expect(edgeResolved?.target).toBe('file-auth-canonical');
+  });
+
   it('deve sanitizar arestas órfãs cujo nó de origem foi purgado', () => {
     const merged = mergeEngine.reconcileGraph(previousSession, newSession);
 
-    // edge-1 partia de user-directive-old que foi purgado, portanto deve ser removida
     const edge1 = merged.edges.find((e) => e.id === 'edge-1');
     expect(edge1).toBeUndefined();
 
-    // edge-resolved é válida entre error-db e file-auth
     const edgeResolved = merged.edges.find((e) => e.id === 'edge-resolved');
     expect(edgeResolved).toBeDefined();
   });

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { HydrationEngine } from '../src/core/hydration/hydration.engine.js';
+import { TokenBudgetManager } from '../src/core/hydration/budget.js';
 import type { HandoffSession } from '../src/types/session.js';
 
-describe('Fase 4: HydrationEngine (Orçamento 45k Tokens & Markdown)', () => {
+describe('Fase 4: HydrationEngine (Orçamento 45k Tokens, Arestas & Markdown)', () => {
   let tmpWorkspace: string;
   let hydrationEngine: HydrationEngine;
 
@@ -56,7 +57,14 @@ describe('Fase 4: HydrationEngine (Orçamento 45k Tokens & Markdown)', () => {
         updated_at: '2026-11-22T20:00:00.000Z',
       },
     ],
-    edges: [],
+    edges: [
+      {
+        id: 'edge-1',
+        source: 'user-node-1',
+        target: 'goal-node-1',
+        relation: 'OVERRIDE_FOCUS',
+      },
+    ],
   };
 
   beforeEach(() => {
@@ -68,7 +76,7 @@ describe('Fase 4: HydrationEngine (Orçamento 45k Tokens & Markdown)', () => {
     fs.rmSync(tmpWorkspace, { recursive: true, force: true });
   });
 
-  it('deve gerar markdown estruturado com seções de Tiers', () => {
+  it('deve gerar markdown estruturado com seções de Tiers e Relações Causais (Arestas)', () => {
     const { markdown, prunedCount } = hydrationEngine.buildContextMarkdown(sampleSession);
 
     expect(markdown).toContain('# Context Handoff Payload (GCH)');
@@ -76,7 +84,32 @@ describe('Fase 4: HydrationEngine (Orçamento 45k Tokens & Markdown)', () => {
     expect(markdown).toContain('Foque estritamente na finalização');
     expect(markdown).toContain('## ⚖️ Decisões Arquiteturais & Restrições');
     expect(markdown).toContain('## 🏁 Metas e Próximos Passos');
+    expect(markdown).toContain('## 🔗 Relações Causais (Arestas)');
+    expect(markdown).toContain('OVERRIDE_FOCUS');
     expect(prunedCount).toBe(0);
+  });
+
+  it('deve usar o footnoteNotice dinâmico do TokenBudgetManager quando ocorrer poda', () => {
+    const tightEngine = new HydrationEngine(new TokenBudgetManager(50));
+    const { markdown, prunedCount } = tightEngine.buildContextMarkdown({
+      ...sampleSession,
+      nodes: [
+        ...sampleSession.nodes,
+        {
+          id: 'concept-extra',
+          type: 'ConceptNode',
+          label: 'Conceito Secundário',
+          content_summary: 'Texto informativo que será podado sob orçamento apertado',
+          status: 'active',
+          created_at: '2026-11-22T20:00:00.000Z',
+          updated_at: '2026-11-22T20:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(prunedCount).toBeGreaterThan(0);
+    expect(markdown).toContain('Aviso de Poda Contextual');
+    expect(markdown).toContain('50 tokens');
   });
 
   it('deve gravar arquivo .handoff_context.md no workspace alvo e limpar com sucesso', async () => {

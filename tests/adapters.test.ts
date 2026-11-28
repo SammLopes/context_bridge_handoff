@@ -98,13 +98,27 @@ describe('Fase 3: Camada de Adaptadores de Agentes (Hardening)', () => {
       expect(extracted.rawTranscript).toContain('Hello Agy');
     });
 
-    it('deve gerar spawn interativo com limite de 150 caracteres', () => {
+    it('deve gerar spawn interativo com flag -i, limite de 150 caracteres e env HANDOFF_CONTEXT_FILE', () => {
       const adapter = new AgyAdapter(tmpAgyHome);
       const spawnConfig = adapter.getSpawnConfig(tmpWorkspace, '/tmp/ws/.handoff_context.md', 'Continuar PR');
       expect(spawnConfig.command).toBe('agy');
-      expect(spawnConfig.args.length).toBe(1);
-      expect(spawnConfig.args[0].length).toBeLessThanOrEqual(MAX_INLINE_PROMPT_LENGTH);
-      expect(spawnConfig.args[0]).toContain('.handoff_context.md');
+      expect(spawnConfig.args.length).toBe(2);
+      expect(spawnConfig.args[0]).toBe('-i');
+      expect(spawnConfig.args[1].length).toBeLessThanOrEqual(MAX_INLINE_PROMPT_LENGTH);
+      expect(spawnConfig.args[1]).toContain('.handoff_context.md');
+      expect(spawnConfig.env).toEqual({ HANDOFF_CONTEXT_FILE: '/tmp/ws/.handoff_context.md' });
+
+      const longSpawnConfig = adapter.getSpawnConfig(
+        tmpWorkspace,
+        '/very/deep/workspace/path/.handoff_context.md',
+        'B'.repeat(250)
+      );
+      expect(longSpawnConfig.args[0]).toBe('-i');
+      expect(longSpawnConfig.args[1].length).toBeLessThanOrEqual(MAX_INLINE_PROMPT_LENGTH);
+      expect(longSpawnConfig.args[1]).toContain('.handoff_context.md');
+      expect(longSpawnConfig.env).toEqual({
+        HANDOFF_CONTEXT_FILE: '/very/deep/workspace/path/.handoff_context.md',
+      });
     });
   });
 

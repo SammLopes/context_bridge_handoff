@@ -62,11 +62,14 @@ export class AgyAdapter extends BaseAdapter {
     contextFilePath: string,
     inlinePrompt?: string
   ): AgentSpawnConfig {
-    // Modo interativo: prompt inicial curto (<= 150 chars) como argumento posicional
+    // Modo interativo: prompt inicial curto (<= 150 chars) via flag -i (--prompt-interactive)
     const prompt = this.buildShortSpawnPrompt(contextFilePath, inlinePrompt);
     return {
       command: 'agy',
-      args: [prompt],
+      args: ['-i', prompt],
+      env: {
+        HANDOFF_CONTEXT_FILE: contextFilePath,
+      },
     };
   }
 

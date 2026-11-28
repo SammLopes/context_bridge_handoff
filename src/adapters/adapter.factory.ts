@@ -2,6 +2,7 @@ import type { AgentAdapter } from './adapter.interface.js';
 import { ClaudeAdapter } from './claude.adapter.js';
 import { AgyAdapter } from './agy.adapter.js';
 import { OpenCodeAdapter } from './opencode.adapter.js';
+import { HermesAdapter } from './hermes.adapter.js';
 import { GenericCliAdapter } from './generic.adapter.js';
 
 export class AdapterFactory {
@@ -47,7 +48,13 @@ export class AdapterFactory {
       return opencode;
     }
 
-    // 4. Fallback genérico
+    // 4. Testa Hermes CLI
+    const hermes = this.adapters.get('hermes');
+    if (hermes && (await hermes.detect(workspacePath))) {
+      return hermes;
+    }
+
+    // 5. Fallback genérico
     return this.adapters.get('generic') || new GenericCliAdapter();
   }
 
@@ -55,6 +62,7 @@ export class AdapterFactory {
     this.register(new ClaudeAdapter());
     this.register(new AgyAdapter());
     this.register(new OpenCodeAdapter());
+    this.register(new HermesAdapter());
     this.register(new GenericCliAdapter());
   }
 }

@@ -1,9 +1,12 @@
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { BaseAdapter, MAX_TRANSCRIPT_CHARS, MAX_INLINE_PROMPT_LENGTH } from './base.adapter.js';
+import { BaseAdapter, MAX_TRANSCRIPT_CHARS } from './base.adapter.js';
 import type { AgentSessionInfo, AgentSpawnConfig } from './adapter.interface.js';
+
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+type SqliteDatabase = InstanceType<typeof DatabaseSync>;
 
 export class OpenCodeAdapter extends BaseAdapter {
   public readonly agentName = 'opencode';
@@ -17,23 +20,20 @@ export class OpenCodeAdapter extends BaseAdapter {
 
   public async detect(workspacePath: string): Promise<boolean> {
     const dbPath = path.join(this.baseDir, 'opencode.db');
-    const target = path.resolve(workspacePath);
+    if (!fs.existsSync(dbPath)) {
+      return false;
+    }
 
-    let db: DatabaseSync | null = null;
+    const [resolved, real] = this.resolveWorkspacePaths(workspacePath);
+    let db: SqliteDatabase | null = null;
+
     try {
-      if (!fs.existsSync(dbPath)) {
-        return false;
-      }
-
-      db = new DatabaseSync(dbPath);
-
-      // Use hardcoded resolved path in SQL since ? placeholders
-      // are not supported by this SQLite experimental version
-      const sql = `SELECT id FROM session WHERE directory IN ('${target}', '${target}') ORDER BY time_updated DESC LIMIT 1`;
-      const stmt = db!.prepare(sql);
-      const rows = stmt.all() as Array<{ id: string }>;
-
-      return rows.length > 0;
+      db = new DatabaseSync(dbPath, { readOnly: true });
+      const stmt = db.prepare(
+        'SELECT id FROM session WHERE directory IN (?, ?) ORDER BY time_updated DESC LIMIT 1'
+      );
+      const row = stmt.get(resolved, real) as { id?: string } | undefined;
+      return Boolean(row?.id);
     } catch {
       return false;
     } finally {
@@ -43,77 +43,74 @@ export class OpenCodeAdapter extends BaseAdapter {
 
   public async extract(workspacePath: string): Promise<AgentSessionInfo> {
     const dbPath = path.join(this.baseDir, 'opencode.db');
-    const target = path.resolve(workspacePath);
-    let db: DatabaseSync | null = null;
+    const [resolved, real] = this.resolveWorkspacePaths(workspacePath);
+    let db: SqliteDatabase | null = null;
     let transcript = '';
     let lastModified = Date.now();
 
     try {
-      if (!fs.existsSync(dbPath)) {
-        transcript = `OpenCode CLI transcript extracted at ${new Date().toISOString()} for workspace ${workspacePath}`;
-      } else {
-db = new DatabaseSync(dbPath);
+      if (fs.existsSync(dbPath)) {
+        db = new DatabaseSync(dbPath, { readOnly: true });
 
-        // Use hardcoded resolved path in SQL
-        const sql = `SELECT id, time_updated FROM session WHERE directory IN ('${target}', '${target}') ORDER BY time_updated DESC LIMIT 1`;
-        const stmt = db!.prepare(sql);
-        const rows = stmt.all() as Array<{ id: string; time_updated: number }>;
+        const sessionStmt = db.prepare(
+          'SELECT id, time_updated FROM session WHERE directory IN (?, ?) ORDER BY time_updated DESC LIMIT 1'
+        );
+        const session = sessionStmt.get(resolved, real) as
+          | { id?: string; time_updated?: number }
+          | undefined;
 
-        if (rows.length === 0) {
-          transcript = `OpenCode CLI transcript extracted at ${new Date().toISOString()} for workspace ${workspacePath}`;
-        } else {
-          const session = rows[0];
-          lastModified = session.time_updated;
+        if (session?.id) {
+          lastModified = Number(session.time_updated) || Date.now();
           const sessionId = session.id;
 
-          // Query messages
-          const msgSql = `SELECT role, data, time_created FROM message WHERE session_id = '${sessionId}' ORDER BY time_created ASC`;
-          const msgStmt = db!.prepare(msgSql);
-          const messages = msgStmt.all() as Array<{ role: string; data: string; time_created: number }>;
+          const msgStmt = db.prepare(
+            'SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created ASC'
+          );
+          const messages = msgStmt.all(sessionId) as Array<{ id: string; data: string }>;
 
-          // Query parts
-          const partSql = `SELECT type, data, time_created FROM part WHERE session_id = '${sessionId}' ORDER BY time_created ASC`;
-          const partStmt = db!.prepare(partSql);
-          const parts = partStmt.all() as Array<{ type: string; data: string; time_created: number }>;
-
-          const userMessages: string[] = [];
-          const assistantMessages: string[] = [];
-          const toolLines: string[] = [];
-
+          const roleByMessageId = new Map<string, 'USER' | 'ASSISTANT'>();
           for (const msg of messages) {
-            if (msg.role === 'user' && msg.data && msg.data.trim()) {
-              userMessages.push(msg.data.trim());
-            } else if (msg.role === 'assistant' && msg.data && msg.data.trim()) {
-              assistantMessages.push(msg.data.trim());
+            try {
+              const parsed = JSON.parse(msg.data) as { role?: string };
+              if (parsed.role === 'user') {
+                roleByMessageId.set(msg.id, 'USER');
+              } else if (parsed.role === 'assistant') {
+                roleByMessageId.set(msg.id, 'ASSISTANT');
+              }
+            } catch {
+              // Ignora message.data malformado
             }
           }
 
+          const partStmt = db.prepare(
+            'SELECT message_id, data FROM part WHERE session_id = ? ORDER BY time_created ASC'
+          );
+          const parts = partStmt.all(sessionId) as Array<{ message_id: string; data: string }>;
+
+          const entries: string[] = [];
           for (const part of parts) {
-            if (part.type === 'text' && part.data && part.data.trim()) {
-              toolLines.push(`[USER]: ${part.data.trim()}`);
-            } else if (part.type === 'tool' && part.data) {
-              toolLines.push(`[TOOL]: ${part.data}`);
+            try {
+              const parsed = JSON.parse(part.data) as {
+                type?: string;
+                text?: string;
+                tool?: string;
+              };
+              if (parsed.type === 'text' && parsed.text?.trim()) {
+                const role = roleByMessageId.get(part.message_id) ?? 'USER';
+                entries.push(`[${role}]: ${parsed.text.trim()}`);
+              } else if (parsed.type === 'tool' && parsed.tool) {
+                entries.push(`[TOOL]: ${parsed.tool}`);
+              }
+            } catch {
+              // Ignora part.data malformado
             }
           }
 
-          const allContent: string[] = [];
-          for (const u of userMessages) {
-            allContent.push(`[USER]: ${u}`);
-          }
-          for (const a of assistantMessages) {
-            allContent.push(`[ASSISTANT]: ${a}`);
-          }
-          for (const t of toolLines) {
-            allContent.push(t);
-          }
-
-          if (allContent.length === 0) {
-            transcript = `OpenCode CLI transcript extracted at ${new Date().toISOString()} for workspace ${workspacePath}`;
-          } else {
+          if (entries.length > 0) {
             const windowed: string[] = [];
             let totalChars = 0;
-            for (let i = allContent.length - 1; i >= 0; i--) {
-              const entry = allContent[i];
+            for (let i = entries.length - 1; i >= 0; i--) {
+              const entry = entries[i];
               if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
                 if (windowed.length === 0) {
                   windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
@@ -128,14 +125,18 @@ db = new DatabaseSync(dbPath);
         }
       }
     } catch {
-      transcript = `OpenCode CLI transcript extracted at ${new Date().toISOString()} for workspace ${workspacePath}`;
+      // Segue para fallback descritivo
     } finally {
       db?.close();
     }
 
+    if (!transcript) {
+      transcript = `OpenCode CLI transcript extracted at ${new Date().toISOString()} for workspace ${workspacePath}`;
+    }
+
     return {
       sourceAgent: this.agentName,
-      rawTranscript: transcript,
+      rawTranscript: transcript.slice(-MAX_TRANSCRIPT_CHARS),
       lastModified,
     };
   }
@@ -151,5 +152,18 @@ db = new DatabaseSync(dbPath);
       args: ['--prompt', prompt],
       env: { HANDOFF_CONTEXT_FILE: contextFilePath },
     };
+  }
+
+  private resolveWorkspacePaths(workspacePath: string): [string, string] {
+    const resolved = path.resolve(workspacePath);
+    let real = resolved;
+    if (fs.existsSync(resolved)) {
+      try {
+        real = fs.realpathSync(resolved);
+      } catch {
+        real = resolved;
+      }
+    }
+    return [resolved, real];
   }
 }

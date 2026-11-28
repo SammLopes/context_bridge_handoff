@@ -1,116 +1,68 @@
 # Technical Architecture & Interface Plan: OpenCode CLI Adapter (SPEC-002)
 
 **Spec Reference:** [`SPEC-002`](../specs/002-opencode-adapter.md)  
-**Constitutional Alignment:** Artigo VII — SDD & TDD Compliance  
-**Author:** System Architect  
-**Version:** 1.0.0 | **Status:** IMPLEMENTING
+**Constitutional Alignment:** Artigos I, II, III, VI e VII — SDD & TDD Compliance  
+**Version:** 1.1.0 | **Status:** APPROVED
 
 ---
 
 ## 1. System Architecture & Module Boundaries
 
-O **OpenCodeAdapter** segue o padrão dos demais adaptadores da camada `src/adapters/`, estendendo `BaseAdapter` e integrando-se ao `AdapterFactory` para descoberta polimórfica.
+O **`OpenCodeAdapter`** estende `BaseAdapter` em `src/adapters/opencode.adapter.ts` e integra-se ao `AdapterFactory` junto aos demais 4 adaptadores (`claude`, `agy`, `hermes`, `generic`).
 
 ```mermaid
 graph LR
-    AdapterFactory["AdapterFactory"] -->|register| OpenCodeAdapter["OpenCodeAdapter"]
-    AdapterFactory -->|autoDetect| ClaudeAdapter["ClaudeAdapter"]
-    AdapterFactory -->|autoDetect| AgyAdapter["AgyAdapter"]
-    AdapterFactory -->|fallback| GenericCliAdapter["GenericCliAdapter"]
-    
-    OpenCodeAdapter -->|detect| Workspace["Workspace Root"]
-    OpenCodeAdapter -->|extract| OpencodeLog["~/.local/share/opencode/log/opencode.log"]
-    OpenCodeAdapter -->|spawn| OpenCodeCLI["opencode CLI"]
-    
-    style OpenCodeAdapter fill:#e3f2fd,stroke:#1976d2,stroke-width:2px
-    style AdapterFactory fill:#e8f5e9,stroke:#388e3c,stroke-width:2px
+    AdapterFactory["AdapterFactory"] -->|1. autoDetect| ClaudeAdapter["ClaudeAdapter"]
+    AdapterFactory -->|2. autoDetect| AgyAdapter["AgyAdapter"]
+    AdapterFactory -->|3. autoDetect| OpenCodeAdapter["OpenCodeAdapter"]
+    AdapterFactory -->|4. autoDetect| HermesAdapter["HermesAdapter"]
+    AdapterFactory -->|5. fallback| GenericCliAdapter["GenericCliAdapter"]
+
+    OpenCodeAdapter -->|"readOnly SQLite (?)"| OpencodeDB["~/.local/share/opencode/opencode.db"]
+    OpenCodeAdapter -->|"opencode --prompt <prompt>"| OpenCodeCLI["opencode CLI"]
 ```
 
 ---
 
-## 2. Shared Interface Contracts
+## 2. SQLite Schema & Extraction Pipeline (`node:sqlite`)
 
-### Data Models & Types (inherited from `adapter.interface.ts`)
+- **Carregamento Compatível com Bundler/Vitest:**
+  ```typescript
+  import { createRequire } from 'node:module';
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
+  ```
+- **Abertura Segura:** `new DatabaseSync(dbPath, { readOnly: true })` com `db?.close()` garantido em bloco `finally` e zero interpolação de strings em SQL (`?` placeholders).
+- **Tabelas Reais (`opencode.db`):**
+  1. `session(id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER)`
+  2. `message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)` — `JSON.parse(data)` contém `{ role: 'user' | 'assistant' }`.
+  3. `part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)` — `JSON.parse(data)` contém `{ type: 'text', text: string }` ou `{ type: 'tool', tool: string }`.
+- **Reconstrução Cronológica e Janela:**
+  1. Seleciona a sessão mais recente do workspace (`WHERE directory IN (?, ?) ORDER BY time_updated DESC LIMIT 1`).
+  2. Mapeia `message.id -> 'USER' | 'ASSISTANT'` (`WHERE session_id = ? ORDER BY time_created ASC`).
+  3. Percorre `part` (`WHERE session_id = ? ORDER BY time_created ASC`), emitindo `[USER]: <text>`, `[ASSISTANT]: <text>` e `[TOOL]: <tool>`, limitando a cauda em `MAX_TRANSCRIPT_CHARS` (`32.000` chars).
+
+---
+
+## 3. Spawn Contract
 
 ```typescript
-export interface AgentSessionInfo {
-  sourceAgent: string;
-  rawTranscript: string;
-  lastModified: number;
-  metadata?: Record<string, any>;
-}
-
-export interface AgentSpawnConfig {
-  command: string;
-  args: string[];
-  env?: Record<string, string>;
-}
-
-export interface AgentAdapter {
-  readonly agentName: string;
-  readonly displayName: string;
-  detect(workspacePath: string): Promise<boolean>;
-  extract(workspacePath: string): Promise<AgentSessionInfo>;
-  inject(workspacePath: string, contextFilePath: string): Promise<void>;
-  getSpawnConfig(workspacePath: string, contextFilePath: string, inlinePrompt?: string): AgentSpawnConfig;
+getSpawnConfig(_workspacePath: string, contextFilePath: string, inlinePrompt?: string): AgentSpawnConfig {
+  const prompt = this.buildShortSpawnPrompt(contextFilePath, inlinePrompt);
+  return {
+    command: 'opencode',
+    args: ['--prompt', prompt],
+    env: { HANDOFF_CONTEXT_FILE: contextFilePath },
+  };
 }
 ```
 
-### OpenCodeAdapter Signatures
-
-```typescript
-// Constructor
-constructor(baseDir?: string);
-// baseDir default: ~/.local/share/opencode
-
-// detect(workspacePath): Promise<boolean>
-//   - true if ~/.local/share/opencode/storage/ exists inside workspacePath
-
-// extract(workspacePath): Promise<AgentSessionInfo>
-//   - Reads tail of OpencodeLog/opencode.log
-//   - Respects MAX_TRANSCRIPT_CHARS (32_000)
-//   - Returns session info with sourceAgent='opencode'
-
-// getSpawnConfig(workspacePath, contextFilePath, inlinePrompt?): AgentSpawnConfig
-//   - command: 'opencode'
-//   - args: [buildShortSpawnPrompt(contextFilePath, inlinePrompt)]
-//   - env: { HANDOFF_CONTEXT_FILE: contextFilePath }
-//   - Zero shell interpolation
-
-// buildShortSpawnPrompt(contextFilePath, inlinePrompt?): string
-//   - Respects MAX_INLINE_PROMPT_LENGTH (150 chars)
-//   - No shell interpolation
-```
-
 ---
 
-## 3. Component Breakdown & Target Files
+## 4. Target Files & Verification Gate
 
-| Component | Target File(s) | Assigned Stage | Dependencies |
-| :--- | :--- | :--- | :--- |
-| **OpenCodeAdapter** | `src/adapters/opencode.adapter.ts` | Stage 1 | `base.adapter.js`, `adapter.interface.js` |
-| **Index Export** | `src/adapters/index.ts` | Stage 1 | `opencode.adapter.js` |
-| **Factory Registration** | `src/adapters/adapter.factory.ts` | Stage 1 | `opencode.adapter.js` |
-| **Unit Tests** | `tests/opencode.adapter.test.ts` | Stage 2 (TDD) | `vitest`, `base.adapter.js` |
-
----
-
-## 4. Constitutional & TDD Verification Gates (Artigo VII)
-
-Conformemente ao **Artigo VII** da Constituição, as portões de verificação devem ser aprovados:
-
-1. **Type Safety Gate:** `npx tsc --noEmit` com 0 erros no novo adapter.
-2. **TDD / Regression Gate:** `npm test` (`vitest run`) com aprovação nos testes do OpenCodeAdapter:
-   - **AC-01** (deteccção positiva/negativa): `tests/opencode.adapter.test.ts`
-   - **AC-02** (extração/truncamento): `tests/opencode.adapter.test.ts`
-   - **AC-03** (getSpawnConfig <=150 chars + sem injection): `tests/opencode.adapter.test.ts`
-   - **AC-04** (AdapterFactory autoDetectSource): `tests/adapters.test.ts` / `tests/opencode.adapter.test.ts`
-   - **AC-05** (buildShortSpawnPrompt <=150 chars): `tests/opencode.adapter.test.ts`
-
-3. **Bundle & Bin Gate:** `npm run build` (`tsup`) gerando tipos compatíveis.
-
----
-
-## 5. Implementation Details
-
-The adapter maintains zero native dependencies beyond `node:fs` and `node:path` (stdlib), matching the dependency profile of other adapters in the codebase. The `baseDir` parameter enables injection for testing, defaulting to `~/.local/share/opencode` for production use.
+| Component | Target File | Verification |
+| :--- | :--- | :--- |
+| **OpenCodeAdapter** | `src/adapters/opencode.adapter.ts` | `npx tsc --noEmit` & `vitest run` |
+| **Exports & Factory** | `src/adapters/index.ts`, `src/adapters/adapter.factory.ts` | All 5 adapters exported & ordered |
+| **SQLite TDD Suite** | `tests/opencode.adapter.test.ts` | Real temporary `opencode.db` via `node:sqlite` |
+| **Documentation** | `README.md` | Adapter matrix (`claude`, `agy`, `opencode`, `hermes`, `generic`) |

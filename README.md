@@ -2,7 +2,7 @@
 
 > **Infraestrutura determinística para transferência semântica de contexto entre agentes autônomos de linha de comando (CLI)**.
 
-Elimine a fragmentação cognitiva, o desperdício de tokens e o atrito na alternância entre **Claude Code (`claude`)**, **Antigravity CLI (`agy`)** e ferramentas via **Generic CLI (`generic`)** ou servidor **MCP (`stdio`)** — com suporte planejado em roadmap para **OpenCode** e **Hermes**.
+Elimine a fragmentação cognitiva, o desperdício de tokens e o atrito na alternância entre **Claude Code (`claude`)**, **Antigravity CLI (`agy`)**, **OpenCode CLI (`opencode`)**, **Hermes CLI (`hermes`)** e ferramentas via **Generic CLI (`generic`)** ou servidor **MCP (`stdio`)**.
 
 ---
 
@@ -32,24 +32,17 @@ flowchart LR
 
 ---
 
-## 🤖 Adaptadores Suportados (v1.1 vs Roadmap)
+## 🤖 Adaptadores Suportados (`src/adapters/`)
 
-O `AdapterFactory` da versão **1.1.0** diferencia claramente os adaptadores implementados e verificados dos agentes planejados para versões futuras:
+O `AdapterFactory` da versão **1.1.0** implementa nativamente todos os **5 adaptadores** com autodetecção determinística na ordem `claude` ➔ `agy` ➔ `opencode` ➔ `hermes` ➔ `generic`:
 
-### Implementados na v1.1 (`src/adapters/`)
-
-| Identificador | Classe / Nome | Detecção & Extração | Inicialização (`spawn`) |
-| :--- | :--- | :--- | :--- |
-| **`claude`** | `ClaudeAdapter` (`Claude Code (CLI)`) | Detecta `.claude` no workspace ou projeto sanitizado em `~/.claude/projects`; lê cauda (até `256 KB`) de `.jsonl` com janela máxima de `32.000` chars. | Modo interativo `claude "<prompt>"` com prompt curto (`<= 150` chars) apontando para `.handoff_context.md`. |
-| **`agy`** | `AgyAdapter` (`Antigravity CLI (Agy)`) | Detecta `.gemini` no workspace ou referência explícita ao `workspacePath` em `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` (evitando falsos-positivos globais); janela `<= 32.000` chars. | Modo interativo `agy "<prompt>"` com prompt curto (`<= 150` chars) apontando para `.handoff_context.md`. |
-| **`generic`** | `GenericCliAdapter` (`Generic CLI (generic)`) | Fallback universal (`detect` retorna `true`), sintetizando sessão descritiva do workspace para complemento pelo Git/LLM. | `sh -c 'printf "%s\n" "$1"' -- <promptArg>` (zero interpolação de string, imune a *command injection*) ou binário customizado com placeholders `{prompt}` / `{contextFile}`. |
-
-### Planejados em Roadmap (Futuras Versões)
-
-| Identificador | Agente | Status Atual |
-| :--- | :--- | :--- |
-| **`opencode`** | OpenCode CLI | **Roadmap** — ainda não possui `OpenCodeAdapter` nativo na v1.1; atualmente integrável via servidor MCP (`handoff mcp`) ou `GenericCliAdapter`. |
-| **`hermes`** | Hermes Agent CLI | **Roadmap** — adaptador dedicado de extração de sessão e spawn planejado para futuras releases. |
+| Identificador | Classe / Nome | Status | Detecção & Extração | Inicialização (`spawn`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **`claude`** | `ClaudeAdapter` (`Claude Code (CLI)`) | **Implementado** | Detecta `.claude` no workspace ou projeto sanitizado em `~/.claude/projects`; lê cauda (até `256 KB`) de `.jsonl` com janela máxima de `32.000` chars. | Modo interativo `claude "<prompt>"` com prompt curto (`<= 150` chars) apontando para `.handoff_context.md`. |
+| **`agy`** | `AgyAdapter` (`Antigravity CLI (Agy)`) | **Implementado** | Detecta `.gemini` no workspace ou referência explícita ao `workspacePath` em `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl` (evitando falsos-positivos globais); janela `<= 32.000` chars. | Modo interativo `agy -i "<prompt>"` com prompt curto (`<= 150` chars) e `HANDOFF_CONTEXT_FILE` apontando para `.handoff_context.md`. |
+| **`opencode`** | `OpenCodeAdapter` (`OpenCode CLI`) | **Implementado** | Consulta `~/.local/share/opencode/opencode.db` via `node:sqlite` (`readOnly: true`, SQL parametrizado `?`) nas tabelas `session`, `message` e `part`; reconstrói turnos `[USER]`, `[ASSISTANT]` e `[TOOL]` com janela `<= 32.000` chars. | Modo interativo `opencode --prompt "<prompt>"` com prompt curto (`<= 150` chars) e `HANDOFF_CONTEXT_FILE` apontando para `.handoff_context.md`. |
+| **`hermes`** | `HermesAdapter` (`Hermes CLI`) | **Implementado** | Varre `~/.hermes/{sessions,logs}` e raiz (`.jsonl`, `.json`, `.md`, ignorando `skills/`) validando fronteira do `workspacePath`; extrai janela `<= 32.000` chars. | Modo interativo `hermes "<prompt>"` com prompt curto (`<= 150` chars) e `HANDOFF_CONTEXT_FILE` apontando para `.handoff_context.md`. |
+| **`generic`** | `GenericCliAdapter` (`Generic CLI (generic)`) | **Implementado** | Fallback universal (`detect` retorna `true`), sintetizando sessão descritiva do workspace para complemento pelo Git/LLM. | `sh -c 'printf "%s\n" "$1"' -- <promptArg>` (zero interpolação de string, imune a *command injection*) ou binário customizado com placeholders `{prompt}` / `{contextFile}`. |
 
 ---
 
@@ -91,7 +84,7 @@ handoff claude --non-interactive --strict-git -w /caminho/do/repo
 
 **Opções do comando principal (`handoff [targetAgent]`):**
 * `-w, --workspace <path>`: Caminho do workspace alvo (padrão: diretório atual).
-* `-s, --source <agent>`: Força o agente de origem (`claude`, `agy`, `generic`). Se omitido, autodetecta na ordem `claude` ➔ `agy` ➔ `generic`.
+* `-s, --source <agent>`: Força o agente de origem (`claude`, `agy`, `opencode`, `hermes`, `generic`). Se omitido, autodetecta na ordem `claude` ➔ `agy` ➔ `opencode` ➔ `hermes` ➔ `generic`.
 * `-p, --prompt <directive>`: Diretiva imperativa do operador injetada como `UserNode`.
 * `-y, --yes`: Executa em modo não-interativo (headless) sem prompts na TUI.
 * `--non-interactive`: Alias explícito para `--yes` (modo headless).
@@ -164,7 +157,7 @@ handoff mcp
 ### Ferramentas MCP Expostas:
 * `get_latest_handoff`: Retorna o `HandoffSession` JSON consolidado mais recente para o `workspacePath` informado.
 * `request_handoff`: Executa extração, síntese/merge e hidratação de `.handoff_context.md` (aceita `workspacePath`, `targetAgent`, `sourceAgent?`, `userPrompt?`), retornando `sessionId`, `contextFilePath`, `tokenCount`, `prunedCount`, `providerUsed`, `usedFallback` e `fallbackReason`.
-* `list_supported_agents`: Lista os adaptadores registrados no `AdapterFactory` (`claude`, `agy`, `generic`).
+* `list_supported_agents`: Lista os adaptadores registrados no `AdapterFactory` (`claude`, `agy`, `opencode`, `hermes`, `generic`).
 
 ---
 

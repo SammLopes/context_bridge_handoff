@@ -1,53 +1,38 @@
-# Feature Specification: OpenCode CLI Adapter (SPEC-002)
+# Feature Specification: OpenCode CLI Adapter (`OpenCodeAdapter` — SPEC-002)
 
 **Feature ID:** `SPEC-002`  
-**Status:** `IMPLEMENTING`  
-**Target Scope:** `CLI / Adapter Layer`  
-**Constitutional Alignment:** Artigo VII da Constituição — SDD & TDD Compliance
+**Status:** `APPROVED`  
+**Target Scope:** `CLI / MCP Server / Adapter Layer`  
+**Constitutional Alignment:** Artigos I, II, III, VI e VII da [Constitution](../memory/constitution.md)
 
 ---
 
 ## 1. Summary & User Story
 
-> As a **system architect implementing agent adapter polymorphism**,  
-> I want to **integrate OpenCode CLI as a first-class adapter** with deterministic detection, transcript extraction with truncation, and safe spawn configuration,  
-> So that **OpenCode CLI participates in the GCH handoff pipeline on equal footing with Claude and Antigravity adapters**.
+> As a **software engineer orchestrating CLI AI agents (`claude`, `agy`, `opencode`, `hermes`, `generic`)**,  
+> I want to **integrate OpenCode CLI (`opencode`) as a first-class adapter backed by read-only SQLite session detection/extraction (`opencode.db`) and safe `--prompt` spawn configuration**,  
+> So that **OpenCode CLI participates natively in bidirectional GCH context handoffs without SQL injection, shell injection, Vite/Vitest bundler failures, or token budget overflow**.
 
 ---
 
 ## 2. Functional Requirements
 
-- **FR-1 (Deterministic Detection — Artigo VII):** `OpenCodeAdapter.detect(workspacePath)` returns `true` iff a `~/.local/share/opencode/storage/` directory exists within the workspace, enabling reliable workspace identification without native dependencies.
-
-- **FR-2 (Controlled Truncation — Artigo II):** `OpenCodeAdapter.extract(workspacePath)` respects `MAX_TRANSCRIPT_CHARS` (32_000) by reading the tail of `~/.local/share/opencode/log/opencode.log` and applying windowed extraction, never exceeding the token budget.
-
-- **FR-3 (Zero Shell Injection — Artigo IV):** `OpenCodeAdapter.getSpawnConfig(workspacePath, contextFilePath, inlinePrompt)` uses command `'opencode'` with a short inline prompt (<=150 chars) passed as a positional argument, with `env { HANDOFF_CONTEXT_FILE: contextFilePath }` and zero shell interpolation.
-
-- **FR-4 (Injectable baseDir — Artigo II):** Adapter accepts optional `baseDir?: string` parameter (default `~/.local/share/opencode`) for testability and flexible path configuration.
-
-- **FR-5 (buildShortSpawnPrompt compliance — Artigo II):** `buildShortSpawnPrompt()` respecting strict <=150 character limit with no shell interpolation.
+- **FR-1 (Dynamic Stdlib SQLite Import):** `OpenCodeAdapter` carrega `DatabaseSync` de `node:sqlite` via `createRequire(import.meta.url)('node:sqlite')` para compatibilidade total com Vite/Vitest e `tsup`, sem dependências externas nativas.
+- **FR-2 (Read-Only Parameterized Detection):** `detect(workspacePath)` verifica `<baseDir>/opencode.db` (default `~/.local/share/opencode/opencode.db`), abre o banco com `new DatabaseSync(dbPath, { readOnly: true })` e executa query parametrizada (`SELECT id FROM session WHERE directory IN (?, ?) ORDER BY time_updated DESC LIMIT 1`) usando `[path.resolve(workspacePath), realpath]`, fechando `db?.close()` em `finally`.
+- **FR-3 (Real Schema Multi-Turn Extraction & 32k Window):** `extract(workspacePath)` consulta o schema real do OpenCode:
+  - `session(id TEXT, directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER)`
+  - `message(id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)` (`JSON.parse(data)` com `{ role: 'user' | 'assistant' }`)
+  - `part(id TEXT, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)` (`JSON.parse(data)` com `{ type: 'text', text }` ou `{ type: 'tool', tool }`)
+  Reconstrói cronologicamente `[USER]: <text>`, `[ASSISTANT]: <text>` e `[TOOL]: <tool>`, aplica janela máxima `MAX_TRANSCRIPT_CHARS` (`32.000` chars) e define `lastModified = session.time_updated || Date.now()`.
+- **FR-4 (Safe `--prompt` Spawn & Context Env):** `getSpawnConfig(workspacePath, contextFilePath, inlinePrompt?)` retorna `{ command: 'opencode', args: ['--prompt', prompt], env: { HANDOFF_CONTEXT_FILE: contextFilePath } }`, onde `prompt` respeita `MAX_INLINE_PROMPT_LENGTH` (`<= 150` chars) via `buildShortSpawnPrompt()` sem interpolação de shell.
+- **FR-5 (Factory Registration & Auto-Detection Order):** Exportado em `src/adapters/index.ts` e registrado em `AdapterFactory`, com prioridade `claude` ➔ `agy` ➔ `opencode` ➔ `hermes` ➔ `generic` em `autoDetectSource()`.
 
 ---
 
 ## 3. Acceptance Criteria (Verifiable)
 
-- [ ] **AC-01:** Given a workspace with `~/.local/share/opencode/storage/`, when `OpenCodeAdapter.detect(workspacePath)` runs, then returns `true`; given workspace without, returns `false`.
-- [ ] **AC-02:** Given `~/.local/share/opencode/log/opencode.log` exists with content >32_000 chars, when `OpenCodeAdapter.extract(workspacePath)` runs, then `extracted.rawTranscript.length <= MAX_TRANSCRIPT_CHARS` (32_000).
-- [ ] **AC-03:** Given any `inlinePrompt`, when `OpenCodeAdapter.getSpawnConfig()` runs, then `spawnConfig.command` is `'opencode'`, `spawnConfig.args.length` is 1, `spawnConfig.args[0].length <= MAX_INLINE_PROMPT_LENGTH` (150), and `spawnConfig.env.HANDOFF_CONTEXT_FILE` equals `contextFilePath`.
-- [ ] **AC-04:** `buildShortSpawnPrompt()` produces output <= 150 characters with no shell metacharacter interpolation.
-- [ ] **AC-05:** Adapter is registered in `AdapterFactory` and detected via `autoDetectSource()` before fallback to `GenericCliAdapter`.
-
----
-
-## 4. Non-Goals & Out of Scope
-
-- OpenCode-specific API parsing beyond transcript log extraction.
-- Native dependency installation (keeps adapter dependency-free beyond Node.js stdlib).
-
----
-
-## 5. Security, Observability & Error Handling
-
-- **Security:** Zero shell interpolation in spawn args; `HANDOFF_CONTEXT_FILE` env var contains only the context file path.
-- **Observability:** Structured log extraction respects transcript limits.
-- **Error Codes:** Graceful fallback when opencode data directories are absent.
+- [x] **AC-01:** `detect(workspacePath)` retorna `true` quando `opencode.db` possui registro em `session` para o `workspacePath` (ou seu `realpath`), e `false` quando ausente ou de outro repositório.
+- [x] **AC-02:** `extract(workspacePath)` reconstrói turnos `[USER]`, `[ASSISTANT]` e `[TOOL]` a partir de `session`, `message` e `part`, truncando estritamente em `MAX_TRANSCRIPT_CHARS` (`32.000`).
+- [x] **AC-03:** `getSpawnConfig()` retorna `command: 'opencode'`, `args: ['--prompt', prompt]` com `prompt.length <= 150` e `env: { HANDOFF_CONTEXT_FILE: contextFilePath }` sem shell interpolation.
+- [x] **AC-04:** Todas as consultas SQL usam placeholders `?` (`stmt.get` / `stmt.all`), `readOnly: true` e `db?.close()` em `finally`.
+- [x] **AC-05:** `AdapterFactory` registra e autodetecta `opencode` antes de `hermes` e `generic`.

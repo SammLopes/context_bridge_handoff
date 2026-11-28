@@ -1,6 +1,7 @@
 import type { AgentAdapter } from './adapter.interface.js';
 import { ClaudeAdapter } from './claude.adapter.js';
 import { AgyAdapter } from './agy.adapter.js';
+import { OpenCodeAdapter } from './opencode.adapter.js';
 import { GenericCliAdapter } from './generic.adapter.js';
 
 export class AdapterFactory {
@@ -40,13 +41,20 @@ export class AdapterFactory {
       return agy;
     }
 
-    // 3. Fallback genérico
+    // 3. Testa OpenCode CLI
+    const opencode = this.adapters.get('opencode');
+    if (opencode && (await opencode.detect(workspacePath))) {
+      return opencode;
+    }
+
+    // 4. Fallback genérico
     return this.adapters.get('generic') || new GenericCliAdapter();
   }
 
   private registerDefaults(): void {
     this.register(new ClaudeAdapter());
     this.register(new AgyAdapter());
+    this.register(new OpenCodeAdapter());
     this.register(new GenericCliAdapter());
   }
 }

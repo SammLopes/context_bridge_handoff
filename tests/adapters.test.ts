@@ -83,6 +83,61 @@ describe('Fase 3: Camada de Adaptadores de Agentes (Hardening)', () => {
       expect((await adapter.extract(ws)).rawTranscript).not.toContain('conversa de outro projeto');
     });
 
+    it('deve ler além dos últimos 256 KB quando o fim do arquivo é só ferramenta', async () => {
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
+      fs.mkdirSync(projectDir, { recursive: true });
+      const talk = Array.from({ length: 10 }, (_, i) =>
+        JSON.stringify({ type: 'user', message: { role: 'user', content: `Pedido ${i}` } })
+      );
+      const toolOnly = Array.from({ length: 400 }, () =>
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: [{ type: 'tool_result', content: 'y'.repeat(1000) }] },
+        })
+      );
+      fs.writeFileSync(path.join(projectDir, 'session.jsonl'), [...talk, ...toolOnly].join('\n'));
+
+      const { rawTranscript } = await new ClaudeAdapter(tmpClaudeHome).extract(tmpWorkspace);
+
+      for (let i = 0; i < 10; i++) expect(rawTranscript).toContain(`Pedido ${i}`);
+    });
+
+    it('deve manter só mensagens de conversa (user/assistant), sem system, anexos nem isMeta', async () => {
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
+      fs.mkdirSync(projectDir, { recursive: true });
+      const lines = [
+        { type: 'user', message: { role: 'user', content: 'pedido real' } },
+        { type: 'system', content: 'aviso do harness' },
+        { type: 'attachment', content: 'conteudo de anexo' },
+        { type: 'user', isMeta: true, message: { role: 'user', content: 'texto injetado de skill' } },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'resposta real' }] } },
+      ].map((l) => JSON.stringify(l));
+      fs.writeFileSync(path.join(projectDir, 'session.jsonl'), lines.join('\n'));
+
+      const { rawTranscript } = await new ClaudeAdapter(tmpClaudeHome).extract(tmpWorkspace);
+
+      expect(rawTranscript).toBe('[USER]: pedido real\n[ASSISTANT]: resposta real');
+    });
+
+    it('deve completar a janela com o final da entrada que não cabe inteira', async () => {
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
+      fs.mkdirSync(projectDir, { recursive: true });
+      const huge = `INICIO-RESUMO ${'r'.repeat(40_000)} FIM-RESUMO`;
+      const lines = [
+        { type: 'user', message: { role: 'user', content: huge } },
+        { type: 'assistant', message: { role: 'assistant', content: 'resposta recente' } },
+      ].map((l) => JSON.stringify(l));
+      fs.writeFileSync(path.join(projectDir, 'session.jsonl'), lines.join('\n'));
+
+      const { rawTranscript } = await new ClaudeAdapter(tmpClaudeHome).extract(tmpWorkspace);
+
+      expect(rawTranscript.length).toBeLessThanOrEqual(MAX_TRANSCRIPT_CHARS);
+      expect(rawTranscript.length).toBeGreaterThan(MAX_TRANSCRIPT_CHARS - 100);
+      expect(rawTranscript.startsWith('[USER]: … ')).toBe(true);
+      expect(rawTranscript).toContain('FIM-RESUMO\n[ASSISTANT]: resposta recente');
+      expect(rawTranscript).not.toContain('INICIO-RESUMO');
+    });
+
     it('deve extrair apenas janela controlada de arquivos .jsonl em ~/.claude/projects', async () => {
       const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
       fs.mkdirSync(projectDir, { recursive: true });

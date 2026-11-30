@@ -72,6 +72,18 @@ describe('C5: fallback com grafo mínimo por regras + trecho literal', () => {
       expect(cited.size).toBe(2);
     });
 
+    it('só conta como erro a linha que começa com o erro, não a prosa que o menciona', () => {
+      const prose = [
+        '[ASSISTANT]: 4. **O motivo do fallback ficou vago:** aparece `fetch failed`, sem dizer o host.',
+        '- Teste: um `fetch` simulado que rejeita com `TypeError(\'fetch failed\')` produz a mensagem.',
+        '- **AssertionError** (active): resumo de um erro antigo',
+      ].join('\n');
+      expect(errorHits(prose, ws)).toEqual([]);
+
+      const real = errorHits('[TOOL]: FAIL tests/app.test.ts > caso\nError: boom', ws);
+      expect(real.map((h) => h.label)).toEqual(['FAIL', 'Error']);
+    });
+
     it('acha até 5 erros, com id estável e o local citado na própria linha ou nas 3 seguintes', () => {
       const text = [
         '[TOOL]: AssertionError: expected 138 to be greater than 1000',

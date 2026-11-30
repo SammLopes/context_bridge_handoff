@@ -29,7 +29,7 @@ ${input.rawTranscript}
 
 Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato HandoffSession v1.1.0.`;
 
-    const response = await fetch(`${this.host}/api/chat`, {
+    const response = await this.fetchChat({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -79,7 +79,7 @@ ${input.rawTranscript}
 
 Reconcilie o grafo anterior com a nova transcrição conforme as regras de negócio e retorne exclusivamente o JSON de HandoffSession v1.1.0.`;
 
-    const response = await fetch(`${this.host}/api/chat`, {
+    const response = await this.fetchChat({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -111,5 +111,16 @@ Reconcilie o grafo anterior com a nova transcrição conforme as regras de negó
       targetAgent: input.targetAgent,
     });
     return schema.parse(sanitized);
+  }
+
+  /** POST em /api/chat; falha de conexão vira erro que diz que o Ollama está fora do ar. */
+  private async fetchChat(init: RequestInit): Promise<Response> {
+    try {
+      return await fetch(`${this.host}/api/chat`, init);
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+      const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : String(error);
+      throw new Error(`Ollama fora do ar em ${this.host} (${cause})`);
+    }
   }
 }

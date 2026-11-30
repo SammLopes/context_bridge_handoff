@@ -87,27 +87,18 @@ export class ClaudeAdapter extends BaseAdapter {
   }
 
   private extractWindowedClaudeJsonl(filePath: string): string {
-    const rawTail = this.readFileTail(filePath, 256 * 1024);
-    const lines = rawTail.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const extractedEntries: string[] = [];
-
-    for (const line of lines) {
-      try {
-        const parsed = JSON.parse(line) as Record<string, unknown>;
-        const message = parsed.message as Record<string, unknown> | undefined;
-        const role =
-          (typeof message?.role === 'string' && message.role) ||
-          (typeof parsed.type === 'string' && parsed.type) ||
-          '';
-
-        const text = this.extractMessageText(message?.content ?? parsed.content);
-        if (text) {
-          const tag = role ? `[${role.toUpperCase()}]: ` : '';
-          extractedEntries.push(`${tag}${text}`);
-        }
-      } catch {
-        // Ignora linhas não-JSON
-      }
+    // O fim do .jsonl costuma ser quase só ferramenta e anexos: a janela de leitura dobra
+    // até juntar MAX_TRANSCRIPT_CHARS de texto de conversa ou chegar ao começo do arquivo.
+    const fileSize = fs.statSync(filePath).size;
+    let readBytes = 256 * 1024;
+    let rawTail: string;
+    let extractedEntries: string[];
+    for (;;) {
+      rawTail = this.readFileTail(filePath, readBytes);
+      extractedEntries = this.parseClaudeEntries(rawTail);
+      const textChars = extractedEntries.reduce((sum, entry) => sum + entry.length + 1, 0);
+      if (textChars >= MAX_TRANSCRIPT_CHARS || readBytes >= fileSize) break;
+      readBytes *= 2;
     }
 
     if (extractedEntries.length === 0) {
@@ -119,8 +110,13 @@ export class ClaudeAdapter extends BaseAdapter {
     for (let i = extractedEntries.length - 1; i >= 0; i--) {
       const entry = extractedEntries[i];
       if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
-        if (windowed.length === 0) {
-          windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
+        // A entrada que não cabe inteira (ex.: o resumo de uma compactação) completa a janela
+        // com o seu final, mantendo a tag do papel e marcando o corte com `…`.
+        const tag = /^\[[A-Z]+\]: /.exec(entry)?.[0] ?? '';
+        const prefix = `${tag}… `;
+        const keep = MAX_TRANSCRIPT_CHARS - totalChars - prefix.length;
+        if (keep > 0) {
+          windowed.unshift(`${prefix}${entry.slice(tag.length).slice(-keep)}`);
         }
         break;
       }
@@ -129,6 +125,32 @@ export class ClaudeAdapter extends BaseAdapter {
     }
 
     return windowed.join('\n');
+  }
+
+  /** Entradas `[ROLE]: texto` do trecho lido do .jsonl, na ordem do arquivo. */
+  private parseClaudeEntries(rawTail: string): string[] {
+    const lines = rawTail.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const extractedEntries: string[] = [];
+
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        // Só conversa: `system`, `attachment` e afins são ruído do harness, e `isMeta` é
+        // conteúdo injetado pelo Claude Code (ex.: texto de skill), não fala do usuário.
+        const role = parsed.type;
+        if ((role !== 'user' && role !== 'assistant') || parsed.isMeta === true) continue;
+
+        const message = parsed.message as Record<string, unknown> | undefined;
+        const text = this.extractMessageText(message?.content);
+        if (text) {
+          extractedEntries.push(`[${role.toUpperCase()}]: ${text}`);
+        }
+      } catch {
+        // Ignora linhas não-JSON
+      }
+    }
+
+    return extractedEntries;
   }
 
   private extractMessageText(content: unknown): string {

@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { TokenBudgetManager, DEFAULT_MAX_CONTEXT_TOKEN_BUDGET } from '../src/core/hydration/budget.js';
 import type { AnyGraphNode } from '../src/types/nodes.js';
 
+// Data fixa: com `new Date()`, nós criados em milissegundos diferentes trocavam de ordem no
+// desempate por updated_at, e o teste de Tier 1 falhava de vez em quando.
+const NOW = '2026-11-22T20:00:00.000Z';
+
 describe('TokenBudgetManager (Lacuna 5)', () => {
   it('deve inicializar com o teto padrão expandido de 45.000 tokens', () => {
     const manager = new TokenBudgetManager();
@@ -18,8 +22,8 @@ describe('TokenBudgetManager (Lacuna 5)', () => {
       content_summary: 'Foco na autenticação',
       status: 'prioritized',
       injected_prompt: 'Refatore o login',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      created_at: NOW,
+      updated_at: NOW
     };
 
     const conceptNode: AnyGraphNode = {
@@ -28,8 +32,8 @@ describe('TokenBudgetManager (Lacuna 5)', () => {
       label: 'Conceito Secundário',
       content_summary: 'Regra antiga',
       status: 'active',
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      created_at: NOW,
+      updated_at: NOW
     };
 
     const decisionNode: AnyGraphNode = {
@@ -41,8 +45,8 @@ describe('TokenBudgetManager (Lacuna 5)', () => {
       decision: 'Usar jose',
       rationale: 'ESM',
       rejected_alternatives: [],
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
+      created_at: NOW,
+      updated_at: NOW
     };
 
     const prioritized = manager.prioritizeNodes([conceptNode, userNode, decisionNode]);
@@ -61,8 +65,8 @@ describe('TokenBudgetManager (Lacuna 5)', () => {
         content_summary: 'Arquivo de auth',
         status: 'modified',
         file_path: 'src/auth.ts',
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
+        created_at: NOW,
+        updated_at: NOW
       }
     ];
 

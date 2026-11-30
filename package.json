@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "tsx src/bin/handoff.ts",
     "build": "tsup",
+    "setup": "npm ci && npm run build && npm link && handoff doctor",
     "test": "vitest run",
     "test:watch": "vitest"
   },

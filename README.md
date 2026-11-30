@@ -2,6 +2,8 @@
 
 > **Infraestrutura determinística para transferência semântica de contexto entre agentes autônomos de linha de comando (CLI)**.
 
+> 🤖 **Agentes de IA:** para instalar e configurar o projeto, sigam o [`AGENTS.md`](AGENTS.md).
+
 Elimine a fragmentação cognitiva, o desperdício de tokens e o atrito na alternância entre **Claude Code (`claude`)**, **Antigravity CLI (`agy`)**, **OpenCode CLI (`opencode`)**, **Hermes CLI (`hermes`)** e ferramentas via **Generic CLI (`generic`)** ou servidor **MCP (`stdio`)**.
 
 ---
@@ -50,12 +52,11 @@ O `AdapterFactory` da versão **1.1.0** implementa nativamente todos os **5 adap
 
 ### Instalação Global
 ```bash
-git clone https://github.com/seu-usuario/context-handoff-bridge.git
-cd context-handoff-bridge
-npm install
-npm run build
-npm link
+git clone https://github.com/SammLopes/context_bridge_handoff.git
+cd context_bridge_handoff
+npm run setup
 ```
+O `npm run setup` roda `npm ci`, `npm run build`, `npm link` e `handoff doctor`. Para diagnosticar a instalação depois, use `handoff doctor` (ou `handoff doctor --json`); ele sai com código 1 se faltar algo obrigatório (Node 22+, git).
 
 ### Comandos e Flags da CLI (`handoff` v1.1.0)
 
@@ -158,6 +159,7 @@ handoff mcp
 ### Ferramentas MCP Expostas:
 * `get_latest_handoff`: Retorna o `HandoffSession` JSON consolidado mais recente para o `workspacePath` informado.
 * `request_handoff`: Executa extração, síntese/merge e hidratação de `.handoff_context.md` (aceita `workspacePath`, `targetAgent`, `sourceAgent?`, `userPrompt?`), retornando `sessionId`, `contextFilePath`, `tokenCount`, `prunedCount`, `providerUsed`, `usedFallback` e `fallbackReason`.
+* `check_setup`: Diagnóstico só de leitura, igual ao `handoff doctor` (aceita `workspacePath`): Node, git, binários dos agentes, chaves configuradas (sem o valor) e Ollama de fato no ar.
 * `list_supported_agents`: Lista os adaptadores registrados no `AdapterFactory` (`claude`, `agy`, `opencode`, `hermes`, `generic`).
 
 ---

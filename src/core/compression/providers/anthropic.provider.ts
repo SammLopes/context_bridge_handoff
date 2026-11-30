@@ -32,14 +32,14 @@ Emita o Grafo de Conhecimento Semântico Transitivo usando a ferramenta emit_han
 
     const response = await this.client.messages.create({
       model: this.defaultModel,
-      max_tokens: 4096,
+      max_tokens: 8192,
       system: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}`,
       tools: [EMIT_HANDOFF_TOOL],
       tool_choice: { type: 'tool', name: EMIT_HANDOFF_TOOL.name },
       messages: [{ role: 'user', content: userPrompt }],
-    });
+    }, { signal: input.signal });
 
-    const parsed = this.extractPayload(response.content);
+    const parsed = this.extractPayload(response);
     const sanitized = sanitizeRawSession(parsed, {
       workspacePath: input.workspacePath,
       sourceAgent: input.sourceAgent,
@@ -71,14 +71,14 @@ Reconcilie o grafo anterior com a nova transcrição:
 
     const response = await this.client.messages.create({
       model: this.defaultModel,
-      max_tokens: 4096,
+      max_tokens: 8192,
       system: `${input.systemPrompt}\n\n${HANDOFF_SESSION_JSON_SPEC}`,
       tools: [EMIT_HANDOFF_TOOL],
       tool_choice: { type: 'tool', name: EMIT_HANDOFF_TOOL.name },
       messages: [{ role: 'user', content: userPrompt }],
-    });
+    }, { signal: input.signal });
 
-    const parsed = this.extractPayload(response.content);
+    const parsed = this.extractPayload(response);
     const sanitized = sanitizeRawSession(parsed, {
       workspacePath: input.workspacePath,
       sourceAgent: input.sourceAgent,
@@ -87,7 +87,13 @@ Reconcilie o grafo anterior com a nova transcrição:
     return schema.parse(sanitized);
   }
 
-  private extractPayload(contentBlocks: Anthropic.Messages.ContentBlock[]): unknown {
+  private extractPayload(response: Anthropic.Messages.Message): unknown {
+    // Resposta cortada no meio: o JSON do grafo viria incompleto.
+    if (response.stop_reason === 'max_tokens') {
+      throw new Error('AnthropicProvider: resposta cortada por max_tokens; o grafo veio incompleto');
+    }
+    const contentBlocks = response.content;
+
     // 1. Preferência: Tool Use estruturado (`emit_handoff_session`)
     const toolBlock = contentBlocks.find(
       (b): b is Anthropic.Messages.ToolUseBlock =>

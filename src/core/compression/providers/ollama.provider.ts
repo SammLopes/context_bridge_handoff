@@ -41,6 +41,7 @@ Você deve gerar exclusivamente um objeto JSON estritamente conforme o contrato 
         format: 'json',
         stream: false,
       }),
+      signal: input.signal,
     });
 
     if (!response.ok) {
@@ -90,6 +91,7 @@ Reconcilie o grafo anterior com a nova transcrição conforme as regras de negó
         format: 'json',
         stream: false,
       }),
+      signal: input.signal,
     });
 
     if (!response.ok) {

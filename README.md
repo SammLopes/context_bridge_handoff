@@ -127,8 +127,8 @@ handoff clean --all -w /caminho/do/repo
 | **`GCH_STRICT_GIT`** | `true` \| `false` *(padrão: `false`)* | Quando `'true'`, aplica o mesmo bloqueio estrito de `--strict-git`, abortando com `[Strict Git]` em caso de *branch drift* (tanto na CLI quanto via MCP/SDK). |
 | **`GCH_TIMEOUT_MS`** | Inteiro em ms *(padrão: `60000`)* | Tempo limite da chamada ao provedor LLM. Ao estourar, a requisição é cancelada e o `GitHeuristicFallback` assume com `fallbackReason` de timeout. |
 | **`OLLAMA_HOST`** | URL *(padrão: `http://127.0.0.1:11434`)* | Endpoint HTTP usado pelo `OllamaProvider` (`POST /api/chat`, modelo padrão `qwen2.5-coder:7b`). |
-| **`GEMINI_API_KEY`** | Chave da API Google AI *(opcional)* | Credencial do `GeminiProvider` (modelo `gemini-2.0-flash`). Tem precedência sobre o cofre cifrado `~/.config/gch/credentials.enc`. |
-| **`ANTHROPIC_API_KEY`** | Chave da API Anthropic *(opcional)* | Credencial do `AnthropicProvider` (modelo `claude-3-5-haiku-20241022`, Tool Use `emit_handoff_session`). Tem precedência sobre `~/.config/gch/credentials.enc`. |
+| **`GEMINI_API_KEY`** | Chave da API Google AI *(opcional)* | Credencial do `GeminiProvider` (modelo `gemini-3.8-flash`). Tem precedência sobre o cofre cifrado `~/.config/gch/credentials.enc`. |
+| **`ANTHROPIC_API_KEY`** | Chave da API Anthropic *(opcional)* | Credencial do `AnthropicProvider` (modelo `claude-haiku-5-5`, Tool Use `emit_handoff_session`). Tem precedência sobre `~/.config/gch/credentials.enc`. |
 
 > **Nota de Execução:** Durante o `spawn` do processo filho, o `HandoffEngine` injeta automaticamente a variável `HANDOFF_CONTEXT_FILE` apontando para o caminho absoluto de `.handoff_context.md`.
 

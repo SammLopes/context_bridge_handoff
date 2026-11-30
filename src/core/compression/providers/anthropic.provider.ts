@@ -9,7 +9,7 @@ export class AnthropicProvider implements LLMProvider {
   public readonly defaultModel: string;
   private readonly client: Anthropic;
 
-  constructor(apiKey: string, model: string = 'claude-3-5-haiku-20241022') {
+  constructor(apiKey: string, model: string = 'claude-haiku-5-5') {
     if (!apiKey) {
       throw new Error('AnthropicProvider requer uma apiKey válida');
     }

@@ -9,7 +9,7 @@ export class GeminiProvider implements LLMProvider {
   public readonly defaultModel: string;
   private readonly client: GoogleGenerativeAI;
 
-  constructor(apiKey: string, model: string = 'gemini-2.0-flash') {
+  constructor(apiKey: string, model: string = 'gemini-3.8-flash') {
     if (!apiKey) {
       throw new Error('GeminiProvider requer uma apiKey válida');
     }

@@ -102,6 +102,23 @@ describe('Fase 3: Camada de Adaptadores de Agentes (Hardening)', () => {
       for (let i = 0; i < 10; i++) expect(rawTranscript).toContain(`Pedido ${i}`);
     });
 
+    it('deve manter só mensagens de conversa (user/assistant), sem system, anexos nem isMeta', async () => {
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
+      fs.mkdirSync(projectDir, { recursive: true });
+      const lines = [
+        { type: 'user', message: { role: 'user', content: 'pedido real' } },
+        { type: 'system', content: 'aviso do harness' },
+        { type: 'attachment', content: 'conteudo de anexo' },
+        { type: 'user', isMeta: true, message: { role: 'user', content: 'texto injetado de skill' } },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'resposta real' }] } },
+      ].map((l) => JSON.stringify(l));
+      fs.writeFileSync(path.join(projectDir, 'session.jsonl'), lines.join('\n'));
+
+      const { rawTranscript } = await new ClaudeAdapter(tmpClaudeHome).extract(tmpWorkspace);
+
+      expect(rawTranscript).toBe('[USER]: pedido real\n[ASSISTANT]: resposta real');
+    });
+
     it('deve extrair apenas janela controlada de arquivos .jsonl em ~/.claude/projects', async () => {
       const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
       fs.mkdirSync(projectDir, { recursive: true });

@@ -130,16 +130,15 @@ export class ClaudeAdapter extends BaseAdapter {
     for (const line of lines) {
       try {
         const parsed = JSON.parse(line) as Record<string, unknown>;
-        const message = parsed.message as Record<string, unknown> | undefined;
-        const role =
-          (typeof message?.role === 'string' && message.role) ||
-          (typeof parsed.type === 'string' && parsed.type) ||
-          '';
+        // Só conversa: `system`, `attachment` e afins são ruído do harness, e `isMeta` é
+        // conteúdo injetado pelo Claude Code (ex.: texto de skill), não fala do usuário.
+        const role = parsed.type;
+        if ((role !== 'user' && role !== 'assistant') || parsed.isMeta === true) continue;
 
-        const text = this.extractMessageText(message?.content ?? parsed.content);
+        const message = parsed.message as Record<string, unknown> | undefined;
+        const text = this.extractMessageText(message?.content);
         if (text) {
-          const tag = role ? `[${role.toUpperCase()}]: ` : '';
-          extractedEntries.push(`${tag}${text}`);
+          extractedEntries.push(`[${role.toUpperCase()}]: ${text}`);
         }
       } catch {
         // Ignora linhas não-JSON

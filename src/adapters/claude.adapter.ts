@@ -110,8 +110,13 @@ export class ClaudeAdapter extends BaseAdapter {
     for (let i = extractedEntries.length - 1; i >= 0; i--) {
       const entry = extractedEntries[i];
       if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
-        if (windowed.length === 0) {
-          windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
+        // A entrada que não cabe inteira (ex.: o resumo de uma compactação) completa a janela
+        // com o seu final, mantendo a tag do papel e marcando o corte com `…`.
+        const tag = /^\[[A-Z]+\]: /.exec(entry)?.[0] ?? '';
+        const prefix = `${tag}… `;
+        const keep = MAX_TRANSCRIPT_CHARS - totalChars - prefix.length;
+        if (keep > 0) {
+          windowed.unshift(`${prefix}${entry.slice(tag.length).slice(-keep)}`);
         }
         break;
       }

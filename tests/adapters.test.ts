@@ -83,6 +83,25 @@ describe('Fase 3: Camada de Adaptadores de Agentes (Hardening)', () => {
       expect((await adapter.extract(ws)).rawTranscript).not.toContain('conversa de outro projeto');
     });
 
+    it('deve ler além dos últimos 256 KB quando o fim do arquivo é só ferramenta', async () => {
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
+      fs.mkdirSync(projectDir, { recursive: true });
+      const talk = Array.from({ length: 10 }, (_, i) =>
+        JSON.stringify({ type: 'user', message: { role: 'user', content: `Pedido ${i}` } })
+      );
+      const toolOnly = Array.from({ length: 400 }, () =>
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: [{ type: 'tool_result', content: 'y'.repeat(1000) }] },
+        })
+      );
+      fs.writeFileSync(path.join(projectDir, 'session.jsonl'), [...talk, ...toolOnly].join('\n'));
+
+      const { rawTranscript } = await new ClaudeAdapter(tmpClaudeHome).extract(tmpWorkspace);
+
+      for (let i = 0; i < 10; i++) expect(rawTranscript).toContain(`Pedido ${i}`);
+    });
+
     it('deve extrair apenas janela controlada de arquivos .jsonl em ~/.claude/projects', async () => {
       const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
       fs.mkdirSync(projectDir, { recursive: true });

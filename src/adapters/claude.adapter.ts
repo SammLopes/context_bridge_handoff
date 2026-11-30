@@ -87,7 +87,43 @@ export class ClaudeAdapter extends BaseAdapter {
   }
 
   private extractWindowedClaudeJsonl(filePath: string): string {
-    const rawTail = this.readFileTail(filePath, 256 * 1024);
+    // O fim do .jsonl costuma ser quase só ferramenta e anexos: a janela de leitura dobra
+    // até juntar MAX_TRANSCRIPT_CHARS de texto de conversa ou chegar ao começo do arquivo.
+    const fileSize = fs.statSync(filePath).size;
+    let readBytes = 256 * 1024;
+    let rawTail: string;
+    let extractedEntries: string[];
+    for (;;) {
+      rawTail = this.readFileTail(filePath, readBytes);
+      extractedEntries = this.parseClaudeEntries(rawTail);
+      const textChars = extractedEntries.reduce((sum, entry) => sum + entry.length + 1, 0);
+      if (textChars >= MAX_TRANSCRIPT_CHARS || readBytes >= fileSize) break;
+      readBytes *= 2;
+    }
+
+    if (extractedEntries.length === 0) {
+      return rawTail.slice(-MAX_TRANSCRIPT_CHARS);
+    }
+
+    const windowed: string[] = [];
+    let totalChars = 0;
+    for (let i = extractedEntries.length - 1; i >= 0; i--) {
+      const entry = extractedEntries[i];
+      if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
+        if (windowed.length === 0) {
+          windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
+        }
+        break;
+      }
+      windowed.unshift(entry);
+      totalChars += entry.length + 1;
+    }
+
+    return windowed.join('\n');
+  }
+
+  /** Entradas `[ROLE]: texto` do trecho lido do .jsonl, na ordem do arquivo. */
+  private parseClaudeEntries(rawTail: string): string[] {
     const lines = rawTail.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const extractedEntries: string[] = [];
 
@@ -110,25 +146,7 @@ export class ClaudeAdapter extends BaseAdapter {
       }
     }
 
-    if (extractedEntries.length === 0) {
-      return rawTail.slice(-MAX_TRANSCRIPT_CHARS);
-    }
-
-    const windowed: string[] = [];
-    let totalChars = 0;
-    for (let i = extractedEntries.length - 1; i >= 0; i--) {
-      const entry = extractedEntries[i];
-      if (totalChars + entry.length > MAX_TRANSCRIPT_CHARS) {
-        if (windowed.length === 0) {
-          windowed.unshift(entry.slice(-MAX_TRANSCRIPT_CHARS));
-        }
-        break;
-      }
-      windowed.unshift(entry);
-      totalChars += entry.length + 1;
-    }
-
-    return windowed.join('\n');
+    return extractedEntries;
   }
 
   private extractMessageText(content: unknown): string {

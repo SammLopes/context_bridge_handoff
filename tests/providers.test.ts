@@ -302,4 +302,29 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
       );
     });
   });
+
+  describe('Ollama fora do ar (D3)', () => {
+    it('deve dizer que o Ollama está fora do ar, com o host e a causa', async () => {
+      const provider = new OllamaProvider('http://localhost:11434', 'qwen2.5:7b');
+      globalThis.fetch = vi
+        .fn()
+        .mockRejectedValue(new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:11434') }));
+
+      await expect(provider.compress(mockInput, HandoffSessionSchema)).rejects.toThrow(
+        'Ollama fora do ar em http://localhost:11434 (connect ECONNREFUSED 127.0.0.1:11434)'
+      );
+      await expect(provider.merge(mockMergeInput, HandoffSessionSchema)).rejects.toThrow('Ollama fora do ar');
+    });
+
+    it('não troca o erro de cancelamento pelo timeout do engine', async () => {
+      const provider = new OllamaProvider('http://localhost:11434', 'qwen2.5:7b');
+      const controller = new AbortController();
+      controller.abort();
+      globalThis.fetch = vi.fn().mockRejectedValue(new DOMException('aborted', 'AbortError'));
+
+      await expect(
+        provider.compress({ ...mockInput, signal: controller.signal }, HandoffSessionSchema)
+      ).rejects.toThrow('aborted');
+    });
+  });
 });

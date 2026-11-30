@@ -13,7 +13,9 @@ export const MAX_ERROR_NODES = 5;
 
 const ENTRY_START = /^\[([A-Z_]+)\]: ?/;
 const PATH_TOKEN = /(?<![\w@./-])((?:\/|\.{1,2}\/)?[\w@-][\w@.-]*(?:\/[\w@.-]+)*\.[A-Za-z0-9]{1,8})(?::(\d+))?/g;
-const ERROR_LINE = /\b(\w*(?:Error|Exception))\b|\bFAIL\b|\bfailed\b/;
+// A linha tem de COMEÇAR com o erro (`AssertionError: ...`, `FAIL ...`): a prosa que só menciona
+// um erro ("aparece `fetch failed`") não é erro, e no Claude a saída de ferramenta nem entra.
+const ERROR_LINE = /^(?:(\w*(?:Error|Exception))\b|FAIL\b)/;
 
 interface Entry {
   role: string;

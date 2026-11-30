@@ -135,7 +135,8 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
           tools: expect.arrayContaining([
             expect.objectContaining({ name: 'emit_handoff_session' }),
           ]),
-        })
+        }),
+        { signal: undefined }
       );
       expect(result.session_id).toBe('session-test-001');
     });
@@ -240,6 +241,64 @@ describe('Fase 1: Provedores Concretos de LLM', () => {
 
       await expect(provider.compress(mockInput, HandoffSessionSchema)).rejects.toThrow(
         'OllamaProvider falhou: status 500'
+      );
+    });
+  });
+
+  describe('Cancelamento e corte de resposta (C3)', () => {
+    it('Anthropic: deve repassar o signal e pedir até 8192 tokens', async () => {
+      const provider = new AnthropicProvider('fake-anthropic-key');
+      const controller = new AbortController();
+      // @ts-expect-error accessing private client for mocking
+      const createSpy = vi.spyOn(provider.client.messages, 'create').mockResolvedValue({
+        stop_reason: 'tool_use',
+        content: [{ type: 'tool_use', id: 't1', name: 'emit_handoff_session', input: mockValidSession }],
+      } as any);
+
+      await provider.compress({ ...mockInput, signal: controller.signal }, HandoffSessionSchema);
+
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ max_tokens: 8192 }),
+        { signal: controller.signal }
+      );
+    });
+
+    it('Anthropic: deve falhar explicitamente quando a resposta é cortada por max_tokens', async () => {
+      const provider = new AnthropicProvider('fake-anthropic-key');
+      // @ts-expect-error accessing private client for mocking
+      vi.spyOn(provider.client.messages, 'create').mockResolvedValue({
+        stop_reason: 'max_tokens',
+        content: [{ type: 'tool_use', id: 't1', name: 'emit_handoff_session', input: { nodes: [] } }],
+      } as any);
+
+      await expect(provider.merge(mockMergeInput, HandoffSessionSchema)).rejects.toThrow(/max_tokens/);
+    });
+
+    it('Gemini: deve repassar o signal ao generateContent', async () => {
+      const provider = new GeminiProvider('fake-gemini-key');
+      const controller = new AbortController();
+      const generateContent = vi.fn().mockResolvedValue({ response: { text: () => JSON.stringify(mockValidSession) } });
+      // @ts-expect-error accessing private client for mocking
+      vi.spyOn(provider.client, 'getGenerativeModel').mockReturnValue({ generateContent } as any);
+
+      await provider.compress({ ...mockInput, signal: controller.signal }, HandoffSessionSchema);
+
+      expect(generateContent).toHaveBeenCalledWith(expect.any(String), { signal: controller.signal });
+    });
+
+    it('Ollama: deve repassar o signal ao fetch', async () => {
+      const provider = new OllamaProvider('http://localhost:11434', 'qwen2.5:7b');
+      const controller = new AbortController();
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ message: { content: JSON.stringify(mockValidSession) } }),
+      } as any);
+
+      await provider.merge({ ...mockMergeInput, signal: controller.signal }, HandoffSessionSchema);
+
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        'http://localhost:11434/api/chat',
+        expect.objectContaining({ signal: controller.signal })
       );
     });
   });

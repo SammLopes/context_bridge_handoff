@@ -155,4 +155,51 @@ describe('Fase 2: SemanticCompressionEngine & Fallback Heurístico (Hardening)',
     expect(fileNode!.content_summary.length).toBeLessThanOrEqual(200);
     expect(validated.nodes.some((n) => n.id === 'concept-recent-commits')).toBe(true);
   });
+
+  describe('Timeout do provedor (C3)', () => {
+    const originalTimeout = process.env.GCH_TIMEOUT_MS;
+    afterEach(() => {
+      if (originalTimeout === undefined) delete process.env.GCH_TIMEOUT_MS;
+      else process.env.GCH_TIMEOUT_MS = originalTimeout;
+      vi.useRealTimers();
+    });
+
+    function buildEngine(provider: LLMProvider) {
+      const fallback = new GitHeuristicFallback();
+      vi.spyOn(fallback, 'execute').mockResolvedValue(mockValidSession);
+      const engine = new SemanticCompressionEngine(new ProviderFactory(), new LayeredCredentialProvider(), fallback);
+      vi.spyOn(engine, 'resolveActiveProvider').mockResolvedValue(provider);
+      return engine;
+    }
+
+    it('deve abortar a requisição do provedor ao estourar GCH_TIMEOUT_MS e cair no fallback', async () => {
+      process.env.GCH_TIMEOUT_MS = '50';
+      let received: AbortSignal | undefined;
+      const hanging = (input: CompressionInput) =>
+        new Promise<HandoffSession>((_, reject) => {
+          received = input.signal;
+          input.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      const engine = buildEngine({ providerName: 'lento', defaultModel: 'x', compress: hanging, merge: hanging });
+
+      await engine.compress(mockInput);
+
+      expect(received?.aborted).toBe(true);
+      expect(engine.getLastExecutionMeta()).toMatchObject({ usedFallback: true });
+      expect(engine.getLastExecutionMeta()?.fallbackReason).toContain('Timeout');
+    });
+
+    it('deve esperar até 60 s por padrão (o provedor que responde em 30 s não cai no fallback)', async () => {
+      delete process.env.GCH_TIMEOUT_MS;
+      vi.useFakeTimers();
+      const slow = () => new Promise<HandoffSession>((resolve) => setTimeout(() => resolve(mockValidSession), 30_000));
+      const engine = buildEngine({ providerName: 'lento', defaultModel: 'x', compress: slow, merge: slow });
+
+      const pending = engine.compress(mockInput);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await pending;
+
+      expect(engine.getLastExecutionMeta()).toEqual({ providerUsed: 'lento', usedFallback: false });
+    });
+  });
 });

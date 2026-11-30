@@ -9,6 +9,14 @@ import { GeminiProvider } from './providers/gemini.provider.js';
 import { AnthropicProvider } from './providers/anthropic.provider.js';
 import { OllamaProvider } from './providers/ollama.provider.js';
 
+const DEFAULT_TIMEOUT_MS = 60_000;
+
+/** Tempo limite da chamada ao provedor: GCH_TIMEOUT_MS (inteiro positivo, em ms) ou 60 s. */
+function providerTimeoutMs(): number {
+  const value = Number(process.env.GCH_TIMEOUT_MS);
+  return Number.isInteger(value) && value > 0 ? value : DEFAULT_TIMEOUT_MS;
+}
+
 export interface CompressionExecutionMeta {
   providerUsed: string;
   usedFallback: boolean;
@@ -48,13 +56,18 @@ export class SemanticCompressionEngine {
             ? `Provedor solicitado '${requested}' indisponível ou sem credencial configurada`
             : 'Nenhum provedor LLM disponível',
         };
-        return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
+        return await this.fallback.execute(
+          input.workspacePath,
+          input.sourceAgent,
+          input.targetAgent,
+          input.rawTranscript
+        );
       }
 
-      // Timeout de segurança de 8 segundos
+      const controller = new AbortController();
       const session = await this.withTimeout(
-        provider.compress(input, HandoffSessionSchema),
-        8000,
+        provider.compress({ ...input, signal: controller.signal }, HandoffSessionSchema),
+        controller,
         `Timeout do provedor ${provider.providerName}`
       );
       this.lastExecutionMeta = {
@@ -69,7 +82,12 @@ export class SemanticCompressionEngine {
         usedFallback: true,
         fallbackReason: reason,
       };
-      return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
+      return await this.fallback.execute(
+        input.workspacePath,
+        input.sourceAgent,
+        input.targetAgent,
+        input.rawTranscript
+      );
     }
   }
 
@@ -91,14 +109,16 @@ export class SemanticCompressionEngine {
         const fallbackSession = await this.fallback.execute(
           input.workspacePath,
           input.sourceAgent,
-          input.targetAgent
+          input.targetAgent,
+          input.rawTranscript
         );
         return this.mergeEngine.reconcileGraph(input.previousSession, fallbackSession);
       }
 
+      const controller = new AbortController();
       const rawMerged = await this.withTimeout(
-        provider.merge(input, HandoffSessionSchema),
-        8000,
+        provider.merge({ ...input, signal: controller.signal }, HandoffSessionSchema),
+        controller,
         `Timeout de merge do provedor ${provider.providerName}`
       );
 
@@ -117,7 +137,8 @@ export class SemanticCompressionEngine {
       const fallbackSession = await this.fallback.execute(
         input.workspacePath,
         input.sourceAgent,
-        input.targetAgent
+        input.targetAgent,
+        input.rawTranscript
       );
       return this.mergeEngine.reconcileGraph(input.previousSession, fallbackSession);
     }
@@ -183,10 +204,18 @@ export class SemanticCompressionEngine {
     );
   }
 
-  private async withTimeout<T>(promise: Promise<T>, ms: number, errorMessage: string): Promise<T> {
+  private async withTimeout<T>(
+    promise: Promise<T>,
+    controller: AbortController,
+    errorMessage: string
+  ): Promise<T> {
     let timer: NodeJS.Timeout;
     const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(errorMessage)), ms);
+      timer = setTimeout(() => {
+        // Rejeita antes de abortar, para o motivo registrado ser o timeout e não o erro do abort.
+        reject(new Error(`${errorMessage} (${providerTimeoutMs()} ms)`));
+        controller.abort();
+      }, providerTimeoutMs());
     });
 
     try {

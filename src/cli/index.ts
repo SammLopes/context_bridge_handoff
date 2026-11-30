@@ -6,6 +6,7 @@ import { AdapterFactory } from '../adapters/adapter.factory.js';
 import { InteractiveTUI } from './ui.js';
 import { LayeredCredentialProvider } from '../security/credentials.provider.js';
 import { HandoffMCPServer } from '../mcp/server.js';
+import { runDoctor } from '../core/doctor.js';
 
 export class HandoffCLI {
   private readonly program: Command;
@@ -118,6 +119,27 @@ export class HandoffCLI {
             console.log(chalk.yellow(`Provedor forçado via GCH_PROVIDER: ${forcedProvider}`));
           }
         }
+      });
+
+    // Subcomando: doctor
+    this.program
+      .command('doctor')
+      .description('Diagnostica a instalação e o ambiente (só leitura); sai com código 1 se faltar algo obrigatório')
+      .option('-w, --workspace <path>', 'Caminho do workspace', process.cwd())
+      .option('--json', 'Saída em JSON, para agentes', false)
+      .action(async (options) => {
+        const report = await runDoctor(path.resolve(options.workspace));
+        if (options.json) {
+          console.log(JSON.stringify(report, null, 2));
+        } else {
+          console.log(chalk.cyan('=== handoff doctor ==='));
+          for (const c of report.checks) {
+            const mark = c.ok ? chalk.green('✓') : c.required ? chalk.red('✗') : chalk.yellow('!');
+            console.log(`  ${mark} ${c.name}: ${c.detail}`);
+          }
+          console.log(report.ok ? chalk.green('Pronto para uso.') : chalk.red('Falta algo obrigatório (✗).'));
+        }
+        if (!report.ok) process.exitCode = 1;
       });
 
     // Subcomando: mcp

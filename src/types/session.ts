@@ -19,6 +19,11 @@ export const HandoffSessionSchema = z.object({
   target_agent: z.string(),
   git: GitContextSchema.optional(),
   nodes: z.array(AnyGraphNodeSchema).default([]),
-  edges: z.array(GraphEdgeSchema).default([])
+  edges: z.array(GraphEdgeSchema).default([]),
+  /**
+   * Trecho literal e limpo da conversa de origem, gravado só pelo fallback sem LLM.
+   * Substituído a cada handoff (não acumula). Opcional para manter o schema 1.1.0.
+   */
+  transcript_tail: z.string().optional()
 });
 export type HandoffSession = z.infer<typeof HandoffSessionSchema>;

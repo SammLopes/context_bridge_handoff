@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { HandoffEngine } from '../core/engine.js';
 import { AdapterFactory } from '../adapters/adapter.factory.js';
+import { runDoctor } from '../core/doctor.js';
 
 export class HandoffMCPServer {
   private readonly server: McpServer;
@@ -109,6 +110,19 @@ export class HandoffMCPServer {
             ],
           };
         }
+      }
+    );
+
+    // Tool 4: check_setup (só leitura; nunca devolve o valor de chaves)
+    this.server.tool(
+      'check_setup',
+      'Diagnostica a instalação do GCH: Node, git, binários dos agentes, chaves configuradas (sem o valor) e Ollama. Use para saber por que um handoff caiu no fallback.',
+      {
+        workspacePath: z.string().describe('Caminho absoluto do workspace do projeto'),
+      },
+      async (args) => {
+        const report = await runDoctor(args.workspacePath);
+        return { content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] };
       }
     );
 

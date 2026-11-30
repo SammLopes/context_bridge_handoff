@@ -46,6 +46,13 @@ export class HydrationEngine {
         `> **Git Branch:** \`${session.git.branch}\` | **Commit:** \`${session.git.commit_sha}\` | **Dirty:** ${session.git.is_dirty ? 'Sim' : 'Não'}`
       );
     }
+    // O fallback gera session_id `fallback-*`; o merge mantém o id da sessão nova, então o aviso vale só para o ciclo atual.
+    if (session.session_id.startsWith('fallback-')) {
+      lines.push('> ⚠️ **Modo fallback:** sem modelo disponível. O grafo abaixo foi montado por regras e é parcial.');
+      if (session.transcript_tail) {
+        lines.push('> Use o trecho literal no fim para entender decisões e contexto.');
+      }
+    }
     lines.push('');
 
     // Tier 1: UserNode
@@ -98,6 +105,9 @@ export class HydrationEngine {
         if (en.error_message) {
           lines.push(`  - *Detalhe:* \`${en.error_message}\``);
         }
+        if (en.stack_trace_snippet) {
+          lines.push(`  - *Local:* \`${en.stack_trace_snippet}\``);
+        }
       }
       lines.push('');
     }
@@ -130,12 +140,38 @@ export class HydrationEngine {
     if (prunedNodes.length > 0 && footnoteNotice) {
       lines.push('---');
       lines.push(footnoteNotice.trim());
+      lines.push('');
+    }
+
+    if (session.transcript_tail) {
+      lines.push(...this.transcriptSection(session, lines.join('\n')));
     }
 
     return {
       markdown: lines.join('\n'),
       prunedCount: prunedNodes.length,
     };
+  }
+
+  /**
+   * Seção do trecho literal, por último. Se o orçamento não comportar o trecho inteiro,
+   * corta pelo começo e mantém o fim da conversa, que é o mais recente.
+   */
+  private transcriptSection(session: HandoffSession, markdownSoFar: string): string[] {
+    const tail = session.transcript_tail!;
+    const heading = '## 📜 Trecho Recente da Conversa (literal, limpo)';
+    const note = (chars: number, cut: boolean) =>
+      `> Últimos ${chars.toLocaleString('pt-BR')} caracteres da sessão ${session.source_agent}` +
+      `${cut ? ' (início cortado pelo orçamento de tokens)' : ''}. ` +
+      'Saídas longas de ferramenta foram encurtadas; blocos repetidos aparecem uma vez.';
+
+    const maxChars = this.budgetManager.maxTokens * 4;
+    const overhead = markdownSoFar.length + heading.length + note(tail.length, true).length + 8;
+    const room = Math.max(0, maxChars - overhead);
+    const cut = tail.length > room;
+    const text = cut ? tail.slice(tail.length - room) : tail;
+
+    return [heading, note(text.length, cut), '', text];
   }
 
   /**

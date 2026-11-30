@@ -22,6 +22,10 @@ export class TokenBudgetManager {
     this.maxBudget = maxBudget;
   }
 
+  public get maxTokens(): number {
+    return this.maxBudget;
+  }
+
   /**
    * Estima quantidade aproximada de tokens para um nó ou string (regra heurística ~4 caracteres por token).
    */

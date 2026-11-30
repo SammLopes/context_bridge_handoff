@@ -132,10 +132,9 @@ export class GitService {
     artifacts: string | string[] = ['.handoff_context.md', '.handoff/']
   ): Promise<void> {
     try {
-      const gitDir = path.join(workspacePath, '.git');
-      if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return;
-
-      const excludePath = path.join(gitDir, 'info', 'exclude');
+      // O git resolve o caminho: em worktree o `.git` é arquivo e o exclude fica no diretório comum.
+      // Fora de um repositório o comando falha e o catch abaixo ignora.
+      const excludePath = path.resolve(workspacePath, this.runGit(workspacePath, 'rev-parse --git-path info/exclude'));
       const infoDir = path.dirname(excludePath);
 
       if (!fs.existsSync(infoDir)) {

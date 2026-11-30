@@ -4,6 +4,15 @@ import os from 'node:os';
 import { BaseAdapter, MAX_TRANSCRIPT_CHARS } from './base.adapter.js';
 import type { AgentSessionInfo, AgentSpawnConfig } from './adapter.interface.js';
 
+/**
+ * Nome da pasta que o Claude Code cria em ~/.claude/projects para um workspace:
+ * todo caractere fora de [a-zA-Z0-9] (inclusive `_` e `.`) vira `-`.
+ * shortcut: caminhos muito longos, que o Claude Code encurta com hash, não casam; tratar se aparecer.
+ */
+export function projectDirName(workspacePath: string): string {
+  return path.resolve(workspacePath).replace(/[^a-zA-Z0-9]/g, '-');
+}
+
 export class ClaudeAdapter extends BaseAdapter {
   public readonly agentName = 'claude';
   public readonly displayName = 'Claude Code (CLI)';
@@ -23,9 +32,7 @@ export class ClaudeAdapter extends BaseAdapter {
     // 2. Verifica se há projetos cadastrados sob ~/.claude/projects
     const projectsDir = path.join(this.baseClaudeDir, 'projects');
     if (fs.existsSync(projectsDir)) {
-      const sanitized = path.resolve(workspacePath).replace(/[^a-zA-Z0-9_-]/g, '-');
-      const candidates = fs.readdirSync(projectsDir);
-      if (candidates.some((c) => c.includes(sanitized))) {
+      if (fs.existsSync(path.join(projectsDir, projectDirName(workspacePath)))) {
         return true;
       }
     }
@@ -38,11 +45,9 @@ export class ClaudeAdapter extends BaseAdapter {
     const projectsDir = path.join(this.baseClaudeDir, 'projects');
 
     if (fs.existsSync(projectsDir)) {
-      const sanitized = path.resolve(workspacePath).replace(/[^a-zA-Z0-9_-]/g, '-');
-      const matching = fs.readdirSync(projectsDir).filter((c) => c.includes(sanitized));
+      const latestProjectDir = path.join(projectsDir, projectDirName(workspacePath));
 
-      if (matching.length > 0) {
-        const latestProjectDir = path.join(projectsDir, matching[0]);
+      if (fs.existsSync(latestProjectDir)) {
         // Filtra preferencialmente arquivos .jsonl de sessão do Claude Code
         const jsonlFiles = this.readRecentFiles(latestProjectDir, 2, '.jsonl');
         const targetFiles = jsonlFiles.length > 0 ? jsonlFiles : this.readRecentFiles(latestProjectDir, 1);

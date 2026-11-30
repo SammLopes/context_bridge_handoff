@@ -2,6 +2,8 @@
 
 > **Infraestrutura determinística para transferência semântica de contexto entre agentes autônomos de linha de comando (CLI)**.
 
+> 🤖 **Agentes de IA:** para instalar e configurar o projeto, sigam o [`AGENTS.md`](AGENTS.md).
+
 Elimine a fragmentação cognitiva, o desperdício de tokens e o atrito na alternância entre **Claude Code (`claude`)**, **Antigravity CLI (`agy`)**, **OpenCode CLI (`opencode`)**, **Hermes CLI (`hermes`)** e ferramentas via **Generic CLI (`generic`)** ou servidor **MCP (`stdio`)**.
 
 ---
@@ -26,7 +28,7 @@ flowchart LR
 ```
 
 1. **Extração:** Autodetecta (ou usa `--source`) o agente de origem e lê a transcrição recente em janela controlada (`<= 32.000` caracteres).
-2. **Síntese Semântica & Reconciliação:** O `SemanticCompressionEngine` aciona o provedor LLM ativo (`GeminiProvider`, `AnthropicProvider` ou `OllamaProvider`) com timeout de 8s para extrair o grafo e reconciliá-lo com `.handoff/sessions/latest.json` via `MergeEngine` (avançando metas/erros, purgando `UserNode`s antigos, deduplicando `FileNode`s por `file_path` e limpando arestas órfãs). Na falta de conectividade, chave ou timeout, o `GitHeuristicFallback` assume automaticamente usando `git status --porcelain` e commits recentes.
+2. **Síntese Semântica & Reconciliação:** O `SemanticCompressionEngine` aciona o provedor LLM ativo (`GeminiProvider`, `AnthropicProvider` ou `OllamaProvider`) com timeout de 60s (`GCH_TIMEOUT_MS`), que cancela a requisição, para extrair o grafo e reconciliá-lo com `.handoff/sessions/latest.json` via `MergeEngine` (avançando metas/erros, purgando `UserNode`s antigos, deduplicando `FileNode`s por `file_path` e limpando arestas órfãs). Na falta de conectividade, chave ou timeout, o `GitHeuristicFallback` assume automaticamente: monta um grafo mínimo por regras (a última mensagem do usuário como meta, arquivos de `git status --porcelain` e os citados na conversa, até 5 erros com o local citado, commits recentes) e grava o trecho literal e limpo da conversa em `transcript_tail`, renderizado por último no `.handoff_context.md` (saídas longas encurtadas, blocos repetidos uma vez, corte pelo começo se o orçamento apertar).
 3. **Filtro Direcional & Guardrails Git:** Na TUI (`InteractiveTUI`), o operador define a diretiva (`UserNode`), recebe alerta interativo se houver *branch drift* (ou bloqueio imediato sob `--strict-git` / `GCH_STRICT_GIT=true`) e realiza a curadoria visual dos nós mantendo o **Tier 1** (`UserNode` e `DecisionNode` ativos) blindado. Agentes autônomos também podem orquestrar transições via servidor **MCP**.
 4. **Hidratação & Supervisão:** Isola `.handoff_context.md` e `.handoff/` em `.git/info/exclude`, persiste `latest.json` atomicamente, compila `.handoff_context.md` nos 4 Tiers (`TokenBudgetManager`, máx. 45.000 tokens) com seção `Relações Causais (Arestas)`, injeta o comando inicial (`<= 150` chars) no processo filho e supervisiona `exit`/`close`/`SIGINT`/`SIGTERM` via `ProcessSupervisor` garantindo expurgo imediato de `.handoff_context.md`.
 
@@ -50,12 +52,11 @@ O `AdapterFactory` da versão **1.1.0** implementa nativamente todos os **5 adap
 
 ### Instalação Global
 ```bash
-git clone https://github.com/seu-usuario/context-handoff-bridge.git
-cd context-handoff-bridge
-npm install
-npm run build
-npm link
+git clone https://github.com/SammLopes/context_bridge_handoff.git
+cd context_bridge_handoff
+npm run setup
 ```
+O `npm run setup` roda `npm ci`, `npm run build`, `npm link` e `handoff doctor`. Para diagnosticar a instalação depois, use `handoff doctor` (ou `handoff doctor --json`); ele sai com código 1 se faltar algo obrigatório (Node 22+, git).
 
 ### Comandos e Flags da CLI (`handoff` v1.1.0)
 
@@ -125,9 +126,10 @@ handoff clean --all -w /caminho/do/repo
 | :--- | :--- | :--- |
 | **`GCH_PROVIDER`** | `gemini` \| `anthropic` \| `ollama` *(opcional)* | Força o provedor LLM na síntese/merge. Se indisponível ou sem chave válida, aciona `GitHeuristicFallback` com `fallbackReason`. Sem `GCH_PROVIDER`, a descoberta automática segue `gemini` ➔ `anthropic` ➔ `ollama`. |
 | **`GCH_STRICT_GIT`** | `true` \| `false` *(padrão: `false`)* | Quando `'true'`, aplica o mesmo bloqueio estrito de `--strict-git`, abortando com `[Strict Git]` em caso de *branch drift* (tanto na CLI quanto via MCP/SDK). |
+| **`GCH_TIMEOUT_MS`** | Inteiro em ms *(padrão: `60000`)* | Tempo limite da chamada ao provedor LLM. Ao estourar, a requisição é cancelada e o `GitHeuristicFallback` assume com `fallbackReason` de timeout. |
 | **`OLLAMA_HOST`** | URL *(padrão: `http://127.0.0.1:11434`)* | Endpoint HTTP usado pelo `OllamaProvider` (`POST /api/chat`, modelo padrão `qwen2.5-coder:7b`). |
-| **`GEMINI_API_KEY`** | Chave da API Google AI *(opcional)* | Credencial do `GeminiProvider` (modelo `gemini-2.0-flash`). Tem precedência sobre o cofre cifrado `~/.config/gch/credentials.enc`. |
-| **`ANTHROPIC_API_KEY`** | Chave da API Anthropic *(opcional)* | Credencial do `AnthropicProvider` (modelo `claude-3-5-haiku-20241022`, Tool Use `emit_handoff_session`). Tem precedência sobre `~/.config/gch/credentials.enc`. |
+| **`GEMINI_API_KEY`** | Chave da API Google AI *(opcional)* | Credencial do `GeminiProvider` (modelo `gemini-3.8-flash`). Tem precedência sobre o cofre cifrado `~/.config/gch/credentials.enc`. |
+| **`ANTHROPIC_API_KEY`** | Chave da API Anthropic *(opcional)* | Credencial do `AnthropicProvider` (modelo `claude-haiku-5-5`, Tool Use `emit_handoff_session`). Tem precedência sobre `~/.config/gch/credentials.enc`. |
 
 > **Nota de Execução:** Durante o `spawn` do processo filho, o `HandoffEngine` injeta automaticamente a variável `HANDOFF_CONTEXT_FILE` apontando para o caminho absoluto de `.handoff_context.md`.
 
@@ -157,6 +159,7 @@ handoff mcp
 ### Ferramentas MCP Expostas:
 * `get_latest_handoff`: Retorna o `HandoffSession` JSON consolidado mais recente para o `workspacePath` informado.
 * `request_handoff`: Executa extração, síntese/merge e hidratação de `.handoff_context.md` (aceita `workspacePath`, `targetAgent`, `sourceAgent?`, `userPrompt?`), retornando `sessionId`, `contextFilePath`, `tokenCount`, `prunedCount`, `providerUsed`, `usedFallback` e `fallbackReason`.
+* `check_setup`: Diagnóstico só de leitura, igual ao `handoff doctor` (aceita `workspacePath`): Node, git, binários dos agentes, chaves configuradas (sem o valor) e Ollama de fato no ar.
 * `list_supported_agents`: Lista os adaptadores registrados no `AdapterFactory` (`claude`, `agy`, `opencode`, `hermes`, `generic`).
 
 ---

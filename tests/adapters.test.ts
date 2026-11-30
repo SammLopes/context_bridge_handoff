@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { AdapterFactory } from '../src/adapters/adapter.factory.js';
-import { ClaudeAdapter } from '../src/adapters/claude.adapter.js';
+import { ClaudeAdapter, projectDirName } from '../src/adapters/claude.adapter.js';
 import { AgyAdapter } from '../src/adapters/agy.adapter.js';
 import { GenericCliAdapter } from '../src/adapters/generic.adapter.js';
 import { MAX_INLINE_PROMPT_LENGTH, MAX_TRANSCRIPT_CHARS } from '../src/adapters/base.adapter.js';
@@ -49,9 +49,42 @@ describe('Fase 3: Camada de Adaptadores de Agentes (Hardening)', () => {
       expect(spawnConfig.args[0]).toContain('.handoff_context.md');
     });
 
+    it('deve nomear a pasta do projeto como o Claude Code: todo caractere fora de [a-zA-Z0-9] vira -', () => {
+      expect(projectDirName('/home/u/my_repo.v2')).toBe('-home-u-my-repo-v2');
+    });
+
+    it('deve achar a sessão de workspace com _ e . no caminho', async () => {
+      const ws = path.join(tmpWorkspace, 'my_repo.v2');
+      fs.mkdirSync(ws);
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(ws));
+      fs.mkdirSync(projectDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(projectDir, 'session.jsonl'),
+        JSON.stringify({ type: 'user', message: { role: 'user', content: 'mensagem do underline' } })
+      );
+
+      const adapter = new ClaudeAdapter(tmpClaudeHome);
+      expect(await adapter.detect(ws)).toBe(true);
+      expect((await adapter.extract(ws)).rawTranscript).toContain('mensagem do underline');
+    });
+
+    it('não deve casar a pasta de outro projeto cujo nome começa igual', async () => {
+      const ws = path.join(tmpWorkspace, 'repo');
+      fs.mkdirSync(ws);
+      const otherDir = path.join(tmpClaudeHome, 'projects', `${projectDirName(ws)}-old`);
+      fs.mkdirSync(otherDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(otherDir, 'session.jsonl'),
+        JSON.stringify({ type: 'user', message: { role: 'user', content: 'conversa de outro projeto' } })
+      );
+
+      const adapter = new ClaudeAdapter(tmpClaudeHome);
+      expect(await adapter.detect(ws)).toBe(false);
+      expect((await adapter.extract(ws)).rawTranscript).not.toContain('conversa de outro projeto');
+    });
+
     it('deve extrair apenas janela controlada de arquivos .jsonl em ~/.claude/projects', async () => {
-      const sanitized = path.resolve(tmpWorkspace).replace(/[^a-zA-Z0-9_-]/g, '-');
-      const projectDir = path.join(tmpClaudeHome, 'projects', sanitized);
+      const projectDir = path.join(tmpClaudeHome, 'projects', projectDirName(tmpWorkspace));
       fs.mkdirSync(projectDir, { recursive: true });
 
       const bigLines = Array.from({ length: 100 }, (_, i) =>

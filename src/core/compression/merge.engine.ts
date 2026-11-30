@@ -86,6 +86,8 @@ export class MergeEngine {
       git: newSession.git ?? previousSession.git,
       nodes: mergedNodes,
       edges: Array.from(edgeMap.values()),
+      // O trecho literal é do ciclo atual: substitui o anterior, não acumula.
+      transcript_tail: newSession.transcript_tail,
     };
   }
 

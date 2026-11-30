@@ -119,4 +119,31 @@ describe('GitService (Lacuna 3 & Hardening)', () => {
       fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
   });
+
+  it('deve excluir os artefatos também em git worktree, onde .git é arquivo', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gch-git-worktree-'));
+    const mainRepo = path.join(tmpRoot, 'main');
+    const worktree = path.join(tmpRoot, 'wt');
+    try {
+      fs.mkdirSync(mainRepo);
+      execSync('git init -b main', { cwd: mainRepo, stdio: 'ignore' });
+      execSync('git config user.email "test@gch.local"', { cwd: mainRepo, stdio: 'ignore' });
+      execSync('git config user.name "GCH Test"', { cwd: mainRepo, stdio: 'ignore' });
+      fs.writeFileSync(path.join(mainRepo, 'README.md'), '# test\n');
+      execSync('git add . && git commit -m "init"', { cwd: mainRepo, stdio: 'ignore' });
+      execSync(`git worktree add -b feat "${worktree}"`, { cwd: mainRepo, stdio: 'ignore' });
+      expect(fs.statSync(path.join(worktree, '.git')).isFile()).toBe(true);
+
+      await new GitService().excludeArtifact(worktree, ['.handoff_context.md', '.handoff/']);
+
+      fs.writeFileSync(path.join(worktree, '.handoff_context.md'), '# payload');
+      fs.mkdirSync(path.join(worktree, '.handoff', 'sessions'), { recursive: true });
+      fs.writeFileSync(path.join(worktree, '.handoff', 'sessions', 'latest.json'), '{}');
+
+      const status = execSync('git status --porcelain', { cwd: worktree, encoding: 'utf8' });
+      expect(status).toBe('');
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

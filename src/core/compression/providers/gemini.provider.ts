@@ -9,7 +9,7 @@ export class GeminiProvider implements LLMProvider {
   public readonly defaultModel: string;
   private readonly client: GoogleGenerativeAI;
 
-  constructor(apiKey: string, model: string = 'gemini-2.0-flash') {
+  constructor(apiKey: string, model: string = 'gemini-3.8-flash') {
     if (!apiKey) {
       throw new Error('GeminiProvider requer uma apiKey válida');
     }
@@ -38,7 +38,7 @@ ${input.rawTranscript}
 
 Gere o objeto JSON com o Grafo de Conhecimento Semântico Transitivo estritamente conforme o contrato HandoffSession v1.1.0.`;
 
-    const result = await generativeModel.generateContent(userPrompt);
+    const result = await generativeModel.generateContent(userPrompt, { signal: input.signal });
     const text = result.response.text();
     const parsed = JSON.parse(text);
     const sanitized = sanitizeRawSession(parsed, {
@@ -78,7 +78,7 @@ Reconcilie o grafo anterior com a nova transcrição:
 - Reaproveite IDs existentes sempre que se referirem ao mesmo arquivo ou meta;
 - Retorne o JSON consolidado estritamente conforme o contrato HandoffSession v1.1.0.`;
 
-    const result = await generativeModel.generateContent(userPrompt);
+    const result = await generativeModel.generateContent(userPrompt, { signal: input.signal });
     const text = result.response.text();
     const parsed = JSON.parse(text);
     const sanitized = sanitizeRawSession(parsed, {

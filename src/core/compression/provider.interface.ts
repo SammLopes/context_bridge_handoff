@@ -7,6 +7,8 @@ export interface CompressionInput {
   sourceAgent: string;
   targetAgent: string;
   systemPrompt: string;
+  /** Cancelado pelo engine quando o tempo limite estoura, para a requisição não seguir rodando. */
+  signal?: AbortSignal;
 }
 
 export interface MergeInput extends CompressionInput {

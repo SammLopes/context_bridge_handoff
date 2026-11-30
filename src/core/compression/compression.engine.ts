@@ -56,7 +56,12 @@ export class SemanticCompressionEngine {
             ? `Provedor solicitado '${requested}' indisponível ou sem credencial configurada`
             : 'Nenhum provedor LLM disponível',
         };
-        return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
+        return await this.fallback.execute(
+          input.workspacePath,
+          input.sourceAgent,
+          input.targetAgent,
+          input.rawTranscript
+        );
       }
 
       const controller = new AbortController();
@@ -77,7 +82,12 @@ export class SemanticCompressionEngine {
         usedFallback: true,
         fallbackReason: reason,
       };
-      return await this.fallback.execute(input.workspacePath, input.sourceAgent, input.targetAgent);
+      return await this.fallback.execute(
+        input.workspacePath,
+        input.sourceAgent,
+        input.targetAgent,
+        input.rawTranscript
+      );
     }
   }
 
@@ -99,7 +109,8 @@ export class SemanticCompressionEngine {
         const fallbackSession = await this.fallback.execute(
           input.workspacePath,
           input.sourceAgent,
-          input.targetAgent
+          input.targetAgent,
+          input.rawTranscript
         );
         return this.mergeEngine.reconcileGraph(input.previousSession, fallbackSession);
       }
@@ -126,7 +137,8 @@ export class SemanticCompressionEngine {
       const fallbackSession = await this.fallback.execute(
         input.workspacePath,
         input.sourceAgent,
-        input.targetAgent
+        input.targetAgent,
+        input.rawTranscript
       );
       return this.mergeEngine.reconcileGraph(input.previousSession, fallbackSession);
     }

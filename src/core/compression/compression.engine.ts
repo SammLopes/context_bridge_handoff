@@ -117,7 +117,15 @@ export class SemanticCompressionEngine {
 
       const controller = new AbortController();
       const rawMerged = await this.withTimeout(
-        provider.merge({ ...input, signal: controller.signal }, HandoffSessionSchema),
+        // Sem os nós do fallback: o LLM os devolveria sem a marca, e eles ficariam para sempre.
+        provider.merge(
+          {
+            ...input,
+            previousSession: this.mergeEngine.withoutTranscriptRuleNodes(input.previousSession),
+            signal: controller.signal,
+          },
+          HandoffSessionSchema
+        ),
         controller,
         `Timeout de merge do provedor ${provider.providerName}`
       );

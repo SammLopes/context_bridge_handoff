@@ -14,7 +14,12 @@ export const BaseNodeSchema = z.object({
   label: z.string().max(80),
   content_summary: z.string().max(200),
   created_at: z.string(),
-  updated_at: z.string()
+  updated_at: z.string(),
+  /**
+   * `transcript_rules`: nó que o fallback sem LLM tirou da conversa (meta, arquivo lido, erro).
+   * Vale só para o ciclo atual: o merge o descarta no handoff seguinte, que gera os seus de novo.
+   */
+  origin: z.enum(['transcript_rules']).optional()
 });
 
 export type BaseNode = z.infer<typeof BaseNodeSchema>;

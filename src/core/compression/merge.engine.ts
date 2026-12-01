@@ -19,6 +19,10 @@ export class MergeEngine {
       if (node.type === 'UserNode') {
         continue;
       }
+      // Nós tirados da conversa pelo fallback valem só para o ciclo deles; a sessão nova gera os seus.
+      if (node.origin) {
+        continue;
+      }
       nodeMap.set(node.id, { ...node });
       if (node.type === 'FileNode') {
         filePathToCanonicalId.set(node.file_path, node.id);
@@ -91,6 +95,14 @@ export class MergeEngine {
     };
   }
 
+  /** A sessão sem os nós do fallback tirados da conversa, e sem as arestas que apontavam para eles. */
+  public withoutTranscriptRuleNodes(session: HandoffSession): HandoffSession {
+    const nodes = session.nodes.filter((n) => !n.origin);
+    const kept = new Set(nodes.map((n) => n.id));
+    const edges = session.edges.filter((e) => kept.has(e.source) && kept.has(e.target));
+    return { ...session, nodes, edges };
+  }
+
   private mergeIndividualNode(existing: AnyGraphNode, update: AnyGraphNode): AnyGraphNode {
     const now = new Date().toISOString();
 
@@ -107,6 +119,7 @@ export class MergeEngine {
         ...existingGoal,
         ...updateGoal,
         id: existingGoal.id,
+        origin: existingGoal.origin,
         status: finalStatus,
         updated_at: now,
       };
@@ -125,6 +138,7 @@ export class MergeEngine {
         ...existingError,
         ...updateError,
         id: existingError.id,
+        origin: existingError.origin,
         status: finalStatus,
         updated_at: now,
       };
@@ -138,6 +152,7 @@ export class MergeEngine {
         ...existingFile,
         ...updateFile,
         id: existingFile.id,
+        origin: existingFile.origin,
         status: updateFile.status === 'modified' ? 'modified' : existingFile.status,
         updated_at: now,
       };
@@ -147,6 +162,7 @@ export class MergeEngine {
       ...existing,
       ...update,
       id: existing.id,
+      origin: existing.origin,
       updated_at: now,
     } as AnyGraphNode;
   }

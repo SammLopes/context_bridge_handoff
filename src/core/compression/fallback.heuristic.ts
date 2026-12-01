@@ -131,6 +131,7 @@ export class GitHeuristicFallback {
         content_summary: truncateEnd(request.replace(/\s+/g, ' '), 200),
         status: 'in_progress',
         priority: 'high',
+        origin: 'transcript_rules',
         created_at: now,
         updated_at: now,
       });
@@ -155,6 +156,7 @@ export class GitHeuristicFallback {
         content_summary: `Citado ${count}x na conversa`,
         status: 'read',
         file_path: filePath,
+        origin: 'transcript_rules',
         created_at: now,
         updated_at: now,
       });
@@ -169,6 +171,7 @@ export class GitHeuristicFallback {
         status: 'active',
         error_message: hit.line,
         stack_trace_snippet: hit.location,
+        origin: 'transcript_rules',
         created_at: now,
         updated_at: now,
       });
